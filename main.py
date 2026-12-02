@@ -1,12 +1,14 @@
+import html
 import json
 import os
 import re
+import ssl
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import webbrowser
-import requests
-from bs4 import BeautifulSoup
 from kivy.app import App
 from kivy.clock import Clock
 from kivy.core.window import Window
@@ -291,6 +293,36 @@ class JavisCompleto(TabbedPanel):
         webbrowser.open(f'https://lista.mercadolivre.com.br/{slug}')
         self.res_radar.text = f'Abrindo ofertas de "{termo}" no navegador do celular...'
 
+    def _ssl_context(self):
+        try:
+            import certifi
+            return ssl.create_default_context(cafile=certifi.where())
+        except Exception:
+            return ssl.create_default_context()
+
+    def _http_get(self, url, headers=None, timeout=12):
+        req = urllib.request.Request(url, headers=headers or {})
+        with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_context()) as resp:
+            return resp.status, resp.read().decode('utf-8', errors='ignore')
+
+    def _http_post_json(self, url, payload, timeout=25):
+        body = json.dumps(payload).encode('utf-8')
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={'Content-Type': 'application/json; charset=UTF-8'},
+            method='POST'
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=self._ssl_context()) as resp:
+                return resp.status, json.loads(resp.read().decode('utf-8', errors='ignore'))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode('utf-8', errors='ignore')
+            try:
+                return e.code, json.loads(err_body)
+            except Exception:
+                return e.code, {'error': {'message': f'Erro HTTP {e.code}'}}
+
     def buscar_precos_web(self, termo):
         headers = {
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
@@ -298,23 +330,27 @@ class JavisCompleto(TabbedPanel):
         }
         encontrados = []
         slug = urllib.parse.quote(termo.replace(' ', '-'))
-        urls = [
-            f'https://lista.mercadolivre.com.br/{slug}',
-            f'https://html.duckduckgo.com/html/?q=mercadolivre+{urllib.parse.quote(termo)}'
-        ]
         try:
-            resp = requests.get(urls[0], headers=headers, timeout=12)
-            if resp.status_code == 200:
-                soup = BeautifulSoup(resp.text, 'html.parser')
-                cards = soup.select('li.ui-search-layout__item, div.poly-card')[:10]
-                for card in cards:
-                    titulo_tag = card.select_one('h2, a.poly-component__title, h3')
-                    preco_tag = card.select_one('span.andes-money-amount__fraction')
-                    if titulo_tag and preco_tag:
-                        nome = titulo_tag.get_text(strip=True)
-                        num_txt = re.sub(r'[^\d]', '', preco_tag.get_text(strip=True))
-                        if num_txt:
+            status, page = self._http_get(f'https://lista.mercadolivre.com.br/{slug}', headers=headers, timeout=12)
+            if status == 200 and page:
+                blocos = re.split(r'(?=class="(?:ui-search-layout__item|poly-card))', page)
+                for bloco in blocos[1:15]:
+                    m_tit = re.search(
+                        r'class="(?:poly-component__title|ui-search-item__title)[^"]*"[^>]*>(.*?)</(?:a|h2|h3)>',
+                        bloco,
+                        re.S
+                    )
+                    m_pre = re.search(
+                        r'class="andes-money-amount__fraction"[^>]*>([\d.]+)</span>',
+                        bloco
+                    )
+                    if m_tit and m_pre:
+                        nome = html.unescape(re.sub(r'<[^>]+>', '', m_tit.group(1))).strip()
+                        num_txt = re.sub(r'[^\d]', '', m_pre.group(1))
+                        if nome and num_txt:
                             encontrados.append((nome, float(num_txt)))
+                            if len(encontrados) >= 10:
+                                break
         except Exception:
             pass
         return encontrados
@@ -387,18 +423,25 @@ class JavisCompleto(TabbedPanel):
 
     def executar_gemini(self, api_key, prompt):
         try:
-            url = f'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={urllib.parse.quote(api_key)}'
             payload = {'contents': [{'parts': [{'text': prompt}]}]}
-            resp = requests.post(url, json=payload, timeout=25)
-            data = resp.json()
-            if resp.status_code != 200:
-                erro = data.get('error', {}).get('message', f'Erro HTTP {resp.status_code}')
+            erro = 'Falha desconhecida'
+            texto = ''
+            for modelo in ('gemini-2.5-flash', 'gemini-3.1-flash-lite'):
+                url = f'https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={urllib.parse.quote(api_key)}'
+                code, data = self._http_post_json(url, payload, timeout=25)
+                if code == 200:
+                    partes = data.get('candidates', [{}])[0].get('content', {}).get('parts', [])
+                    texto = ''.join(p.get('text', '') for p in partes).replace('**', '').strip()
+                    if texto:
+                        break
+                    erro = 'Resposta vazia'
+                else:
+                    erro = data.get('error', {}).get('message', f'Erro HTTP {code}')
+                    if code in (401, 403):
+                        break
+            if not texto:
                 Clock.schedule_once(lambda dt, m=erro: setattr(self.res_ia, 'text', f'Erro Gemini: {m}'))
                 return
-            partes = data.get('candidates', [{}])[0].get('content', {}).get('parts', [])
-            texto = ''.join(p.get('text', '') for p in partes).replace('**', '').strip()
-            if not texto:
-                texto = 'Sem resposta do modelo.'
             Clock.schedule_once(lambda dt, t=texto: setattr(self.res_ia, 'text', t))
         except Exception as e:
             Clock.schedule_once(lambda dt, err=str(e): setattr(self.res_ia, 'text', f'Falha de conexão: {err}'))
