@@ -1,6 +1,7 @@
 package com.faixa.javisfull
 
 import android.content.Context
+import android.text.Html
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -87,45 +88,50 @@ object JavisStorage {
     }
 }
 
+private data class WebHit(
+    val title: String,
+    val url: String,
+    val snippet: String
+)
+
 object JavisBrain {
     private val MODELS = listOf(
         "gemini-3.1-flash-lite-preview",
-        "gemini-3.1-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-2.5-flash-lite"
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
     )
+
+    @Volatile
+    private var lastSearchContext: Triple<RadarMission, String, String>? = null
 
     fun buildRadarPrompt(mission: RadarMission, query: String, city: String): String {
         val regiao = city.ifBlank { "Brasil" }
+        lastSearchContext = Triple(mission, query.trim(), regiao)
         return when (mission) {
             RadarMission.SUPORTE ->
                 "Você é o J.A.V.I.S., caçador de oportunidades de serviço técnico no Brasil ($regiao).\n" +
-                "Use a busca na internet agora para encontrar pedidos reais/recentes, classificados, anúncios de demanda ou locais onde pessoas ou empresas estão precisando de suporte técnico relacionado a: \"$query\" em \"$regiao\".\n" +
-                "Entregue de forma direta e honesta:\n" +
-                "1) Oportunidades ou canais concretos encontrados agora (com contexto real e sem inventar nomes ou telefones).\n" +
-                "2) Melhores termos exatos para buscar hoje em classificados/Google/redes locais.\n" +
-                "3) Uma mensagem curta pronta para abordar o cliente no WhatsApp oferecendo diagnóstico e suporte."
+                "Analise as oportunidades reais encontradas na web para suporte técnico em \"$query\" ($regiao) e entregue:\n" +
+                "1) Melhores canais/oportunidades reais encontrados nos resultados abaixo (cite título e contexto real sem inventar telefones).\n" +
+                "2) Termos exatos para achar mais clientes hoje no Google, OLX e grupos locais.\n" +
+                "3) Mensagem curta e profissional pronta para abordar o cliente no WhatsApp."
 
             RadarMission.VENDA ->
-                "Você é o J.A.V.I.S., especialista em pesquisa de compra e revenda no Brasil ($regiao).\n" +
-                "Use a busca na internet agora para pesquisar preços reais de venda e ofertas de: \"$query\" em \"$regiao\".\n" +
-                "Entregue de forma prática:\n" +
+                "Você é o J.A.V.I.S., especialista em compra e revenda no Brasil ($regiao).\n" +
+                "Com base nos resultados reais da web para \"$query\" ($regiao), entregue:\n" +
                 "1) Faixa real de preço encontrado (barato, médio e caro).\n" +
-                "2) Preço máximo seguro para comprar e revender com lucro real.\n" +
-                "3) Defeitos ou golpes comuns desse item para conferir antes de pagar."
+                "2) Preço máximo seguro para comprar e revender com lucro líquido.\n" +
+                "3) Defeitos ou golpes comuns desse item antes de pagar."
 
             RadarMission.LEILAO ->
-                "Você é o J.A.V.I.S., caçador de oportunidades de leilão barato no Brasil ($regiao).\n" +
-                "Use a busca na internet agora para encontrar leilões abertos ou próximos (Receita Federal, Detran, Sodré Santoro, Superbid, Mega Leilões, leilões judiciais ou lotes de informática/bens) relacionados a: \"$query\" (preferência $regiao ou online Brasil).\n" +
-                "Entregue de forma clara:\n" +
-                "1) Editais, sites ou lotes reais encontrados com datas e valores quando houver.\n" +
-                "2) Alerta de custos extras (5% comissão do leiloeiro, frete/retirada, impostos ou lote no estado).\n" +
-                "3) Dica rápida para não pagar caro no lance."
+                "Você é o J.A.V.I.S., caçador de leilões baratos no Brasil ($regiao).\n" +
+                "Com base nos resultados reais encontrados na web para leilão de \"$query\" ($regiao ou online Brasil), entregue:\n" +
+                "1) Editais, leiloeiros ou lotes reais encontrados nos resultados abaixo com datas/valores quando houver.\n" +
+                "2) Alerta de custos extras (5% leiloeiro, frete/retirada, lote no estado).\n" +
+                "3) Critério rápido de lance máximo para não tomar prejuízo."
 
             RadarMission.LIVRE ->
                 "Você é o J.A.V.I.S., radar de oportunidades na internet ($regiao).\n" +
-                "Pesquise na web agora informações reais, recentes e úteis sobre: \"$query\" ($regiao).\n" +
-                "Seja direto, honesto e prático. Não invente dados."
+                "Resuma de forma prática e honesta o que apareceu de útil nos resultados reais da web para \"$query\" ($regiao)."
         }
     }
 
@@ -140,11 +146,48 @@ object JavisBrain {
             return@withContext Result.failure(IllegalArgumentException("Cole sua Chave API do Google Gemini primeiro."))
         }
 
-        val toolConfigs = buildList {
-            if (enableSearch && enableUrlContext) {
-                add(listOf("google_search", "url_context"))
+        val liveHits = mutableListOf<WebHit>()
+        var fetchedPageBlock = ""
+
+        if (enableUrlContext) {
+            val urlMatch = Regex("https?://\\S+").find(prompt)?.value
+            if (!urlMatch.isNullOrBlank()) {
+                val pageText = fetchUrlText(urlMatch)
+                if (pageText.isNotBlank()) {
+                    fetchedPageBlock = "\n\n[CONTEÚDO LIDO DO LINK ($urlMatch)]:\n$pageText"
+                }
             }
-            if (enableSearch) {
+        }
+
+        if (enableSearch) {
+            val ctx = lastSearchContext
+            val queries = if (ctx != null) buildWebQueries(ctx.first, ctx.second, ctx.third)
+            else listOf(prompt.take(100))
+
+            for (q in queries) {
+                liveHits.addAll(fetchBingRss(q))
+                if (liveHits.size < 6) liveHits.addAll(fetchGoogleNewsRss(q))
+                if (liveHits.size >= 8) break
+            }
+        }
+
+        val uniqueHits = liveHits.distinctBy { it.url }.take(8)
+        val webLinks = uniqueHits.map { SourceLink(title = it.title, url = it.url) }
+
+        val enrichedPrompt = buildString {
+            append(prompt)
+            if (fetchedPageBlock.isNotBlank()) append(fetchedPageBlock)
+            if (uniqueHits.isNotEmpty()) {
+                append("\n\n[RESULTADOS REAIS COLETADOS AGORA NA INTERNET]:\n")
+                uniqueHits.forEachIndexed { idx, h ->
+                    append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
+                    if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
+                }
+            }
+        }
+
+        val toolConfigs = buildList {
+            if (uniqueHits.isEmpty() && enableSearch) {
                 add(listOf("google_search"))
             }
             add(emptyList())
@@ -153,19 +196,125 @@ object JavisBrain {
         var lastError = "Falha desconhecida."
         for (model in MODELS) {
             for (tools in toolConfigs) {
-                val res = callOnce(cleanKey, model, prompt, tools)
-                if (res.isSuccess) return@withContext res
+                val res = callOnce(cleanKey, model, enrichedPrompt, tools)
+                if (res.isSuccess) {
+                    val sr = res.getOrThrow()
+                    val mergedLinks = (webLinks + sr.links).distinctBy { it.url }.take(10)
+                    val note = if (enableSearch && mergedLinks.isEmpty() && tools.isEmpty()) {
+                        "(Sem retorno automático da web agora — toque nos botões Google / OLX / ML acima para abrir direto.)\n\n"
+                    } else ""
+                    return@withContext Result.success(sr.copy(text = note + sr.text, links = mergedLinks))
+                }
                 val msg = res.exceptionOrNull()?.message ?: ""
                 lastError = "$model: $msg"
                 if (msg.contains("API key", ignoreCase = true) || msg.contains("403")) {
                     return@withContext Result.failure(IllegalStateException(lastError))
                 }
-                if (!msg.contains("tool", ignoreCase = true) && !msg.contains("400")) {
+                if (msg.contains("404") || msg.contains("no longer available", ignoreCase = true)) {
                     break
                 }
             }
         }
         Result.failure(IllegalStateException(lastError))
+    }
+
+    private fun buildWebQueries(mission: RadarMission, query: String, city: String): List<String> {
+        val q = query.trim()
+        val c = city.trim()
+        return when (mission) {
+            RadarMission.SUPORTE -> listOf(
+                "\"preciso de tecnico\" OR \"conserto\" $q $c",
+                "assistencia tecnica suporte $q $c olx OR getninjas"
+            )
+            RadarMission.VENDA -> listOf(
+                "$q preco usado olx mercado livre $c",
+                "$q promocao barato Brasil"
+            )
+            RadarMission.LEILAO -> listOf(
+                "leilao $q receita federal OR detran OR sodre OR superbid $c",
+                "edital leilao barato $q informatica eletronicos Brasil"
+            )
+            RadarMission.LIVRE -> listOf("$q $c")
+        }
+    }
+
+    private fun fetchBingRss(query: String): List<WebHit> {
+        return fetchRss("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&format=rss&mkt=pt-BR")
+    }
+
+    private fun fetchGoogleNewsRss(query: String): List<WebHit> {
+        return fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(query, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419")
+    }
+
+    private fun fetchRss(feedUrl: String): List<WebHit> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 7000
+                readTimeout = 9000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val xml = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val itemRegex = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL)
+            val hits = mutableListOf<WebHit>()
+            for (m in itemRegex.findAll(xml)) {
+                val block = m.groupValues[1]
+                val title = cleanXmlTag(block, "title")
+                val link = cleanXmlTag(block, "link")
+                val desc = cleanXmlTag(block, "description").take(220)
+                if (title.isNotBlank() && link.startsWith("http")) {
+                    hits.add(WebHit(title = title, url = link, snippet = desc))
+                }
+                if (hits.size >= 6) break
+            }
+            hits
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun fetchUrlText(rawUrl: String): String {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000
+                readTimeout = 10000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
+            }
+            if (conn.responseCode !in 200..299) return ""
+            val html = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val stripped = html
+                .replace(Regex("(?is)<script.*?</script>"), " ")
+                .replace(Regex("(?is)<style.*?</style>"), " ")
+                .replace(Regex("(?is)<[^>]+>"), " ")
+            Html.fromHtml(stripped, Html.FROM_HTML_MODE_LEGACY)
+                .toString()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(4500)
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun cleanXmlTag(block: String, tag: String): String {
+        val raw = Regex("<$tag>(.*?)</$tag>", RegexOption.DOT_MATCHES_ALL)
+            .find(block)?.groupValues?.get(1).orEmpty()
+            .replace("<![CDATA[", "")
+            .replace("]]>", "")
+            .trim()
+        if (raw.isBlank()) return ""
+        return Html.fromHtml(raw, Html.FROM_HTML_MODE_LEGACY)
+            .toString()
+            .replace(Regex("<[^>]+>"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     private fun callOnce(
