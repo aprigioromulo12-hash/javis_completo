@@ -9,6 +9,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.UUID
 
 data class SourceLink(
     val title: String,
@@ -19,6 +20,15 @@ data class SearchResult(
     val text: String,
     val links: List<SourceLink>,
     val modelUsed: String
+)
+
+data class JavisChatMsg(
+    val id: String = UUID.randomUUID().toString(),
+    val role: String,
+    val text: String,
+    val time: String,
+    val links: List<SourceLink> = emptyList(),
+    val hasImage: Boolean = false
 )
 
 data class CofreItem(
@@ -53,6 +63,54 @@ object JavisStorage {
     fun saveCity(ctx: Context, city: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("cidade_uf", city.trim()).apply()
+    }
+
+    fun loadChat(ctx: Context): List<JavisChatMsg> {
+        val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("chat_json", null)
+            ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val lkArr = o.optJSONArray("links")
+                val links = if (lkArr != null) {
+                    (0 until lkArr.length()).mapNotNull { j ->
+                        val lo = lkArr.optJSONObject(j) ?: return@mapNotNull null
+                        val u = lo.optString("url", "")
+                        if (u.isBlank()) null else SourceLink(lo.optString("title", u), u)
+                    }
+                } else emptyList()
+                JavisChatMsg(
+                    id = o.optString("id", UUID.randomUUID().toString()),
+                    role = o.optString("role", "jarvis"),
+                    text = o.optString("text", ""),
+                    time = o.optString("time", ""),
+                    links = links,
+                    hasImage = o.optBoolean("hasImage", false)
+                )
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    fun saveChat(ctx: Context, items: List<JavisChatMsg>) {
+        val arr = JSONArray()
+        items.takeLast(50).forEach { msg ->
+            val lkArr = JSONArray()
+            msg.links.take(8).forEach {
+                lkArr.put(JSONObject().put("title", it.title).put("url", it.url))
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", msg.id)
+                    .put("role", msg.role)
+                    .put("text", msg.text)
+                    .put("time", msg.time)
+                    .put("links", lkArr)
+                    .put("hasImage", msg.hasImage)
+            )
+        }
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("chat_json", arr.toString()).apply()
     }
 
     fun loadCofre(ctx: Context): List<CofreItem> {
@@ -101,69 +159,37 @@ object JavisBrain {
         "gemini-3.1-flash-lite"
     )
 
-    @Volatile
-    private var lastSearchContext: Triple<RadarMission, String, String>? = null
-
-    fun buildRadarPrompt(mission: RadarMission, query: String, city: String): String {
-        val regiao = city.ifBlank { "Brasil" }
-        lastSearchContext = Triple(mission, query.trim(), regiao)
-        return when (mission) {
-            RadarMission.SUPORTE ->
-                "Você é o J.A.V.I.S., caçador de oportunidades de serviço técnico no Brasil ($regiao).\n" +
-                "Analise as oportunidades reais encontradas na web para suporte técnico em \"$query\" ($regiao) e entregue:\n" +
-                "1) Melhores canais/oportunidades reais encontrados nos resultados abaixo (cite título e contexto real sem inventar telefones).\n" +
-                "2) Termos exatos para achar mais clientes hoje no Google, OLX e grupos locais.\n" +
-                "3) Mensagem curta e profissional pronta para abordar o cliente no WhatsApp."
-
-            RadarMission.VENDA ->
-                "Você é o J.A.V.I.S., especialista em compra e revenda no Brasil ($regiao).\n" +
-                "Com base nos resultados reais da web para \"$query\" ($regiao), entregue:\n" +
-                "1) Faixa real de preço encontrado (barato, médio e caro).\n" +
-                "2) Preço máximo seguro para comprar e revender com lucro líquido.\n" +
-                "3) Defeitos ou golpes comuns desse item antes de pagar."
-
-            RadarMission.LEILAO ->
-                "Você é o J.A.V.I.S., caçador de leilões baratos no Brasil ($regiao).\n" +
-                "Com base nos resultados reais encontrados na web para leilão de \"$query\" ($regiao ou online Brasil), entregue:\n" +
-                "1) Editais, leiloeiros ou lotes reais encontrados nos resultados abaixo com datas/valores quando houver.\n" +
-                "2) Alerta de custos extras (5% leiloeiro, frete/retirada, lote no estado).\n" +
-                "3) Critério rápido de lance máximo para não tomar prejuízo."
-
-            RadarMission.LIVRE ->
-                "Você é o J.A.V.I.S., radar de oportunidades na internet ($regiao).\n" +
-                "Resuma de forma prática e honesta o que apareceu de útil nos resultados reais da web para \"$query\" ($regiao)."
-        }
+    private fun systemInstruction(city: String): String {
+        val reg = city.ifBlank { "Rio de Janeiro, RJ" }
+        return "Você é J.A.V.I.S., o assistente inteligente estratégico do Faixa (inspirado na precisão, inteligência e clareza do J.A.V.I.S. dos filmes, mas pé no chão e realista no Brasil, região: $reg).\n" +
+            "Função principal: ajudar o Faixa a resolver problemas técnicos, diagnosticar defeitos, encontrar oportunidades de suporte técnico, avaliar compras/revendas, garimpar leilões baratos, redigir anúncios/respostas para clientes e conversar sobre qualquer tema com inteligência.\n" +
+            "Estilo de fala: português do Brasil direto, educado, firme, confiável, sem enrolação, sem inventar dados ou preços falsos e sem usar asteriscos (**). Quando citar números ou lances, seja realista."
     }
 
-    suspend fun searchWithGemini(
+    suspend fun chatWithJarvis(
         apiKey: String,
-        prompt: String,
-        enableSearch: Boolean = true,
-        enableUrlContext: Boolean = false
+        city: String,
+        userText: String,
+        history: List<JavisChatMsg>,
+        imageBase64: String? = null
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Cole sua Chave API do Google Gemini primeiro."))
+            return@withContext Result.failure(IllegalArgumentException("Toque em '🔑 Chave' lá em cima e cole sua chave do Gemini para ligar o J.A.V.I.S."))
         }
+
+        val cleanUser = userText.trim().ifBlank { "Analise esta imagem com olhar técnico e comercial: o que é, possíveis defeitos, valor estimado e se vale oportunidade." }
+        val urlMatch = Regex("https?://\\S+").find(cleanUser)?.value
+        val fetchedPage = if (!urlMatch.isNullOrBlank()) fetchUrlText(urlMatch) else ""
+
+        val wantsRadar = urlMatch != null || Regex(
+            "leil[aã]o|suporte|conserto|t[eé]cnico|cliente|pre[cç]o|quanto custa|quanto vale|revenda|comprar|vender|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|internet|hoje|not[ií]cia",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(cleanUser)
 
         val liveHits = mutableListOf<WebHit>()
-        var fetchedPageBlock = ""
-
-        if (enableUrlContext) {
-            val urlMatch = Regex("https?://\\S+").find(prompt)?.value
-            if (!urlMatch.isNullOrBlank()) {
-                val pageText = fetchUrlText(urlMatch)
-                if (pageText.isNotBlank()) {
-                    fetchedPageBlock = "\n\n[CONTEÚDO LIDO DO LINK ($urlMatch)]:\n$pageText"
-                }
-            }
-        }
-
-        if (enableSearch) {
-            val ctx = lastSearchContext
-            val queries = if (ctx != null) buildWebQueries(ctx.first, ctx.second, ctx.third)
-            else listOf(prompt.take(100))
-
+        if (wantsRadar) {
+            val queries = inferChatQueries(cleanUser, city)
             for (q in queries) {
                 liveHits.addAll(fetchBingRss(q))
                 if (liveHits.size < 6) liveHits.addAll(fetchGoogleNewsRss(q))
@@ -174,20 +200,31 @@ object JavisBrain {
         val uniqueHits = liveHits.distinctBy { it.url }.take(8)
         val webLinks = uniqueHits.map { SourceLink(title = it.title, url = it.url) }
 
-        val enrichedPrompt = buildString {
-            append(prompt)
-            if (fetchedPageBlock.isNotBlank()) append(fetchedPageBlock)
+        val historyBlock = history.takeLast(6).joinToString("\n") { m ->
+            val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
+            "$who: ${m.text.take(280)}"
+        }
+
+        val fullPrompt = buildString {
+            if (historyBlock.isNotBlank()) {
+                append("[HISTÓRICO RECENTE]:\n").append(historyBlock).append("\n\n")
+            }
+            append("[MENSAGEM ATUAL DO FAIXA]:\n").append(cleanUser)
+            if (fetchedPage.isNotBlank()) {
+                append("\n\n[CONTEÚDO LIDO DO LINK ($urlMatch)]:\n").append(fetchedPage)
+            }
             if (uniqueHits.isNotEmpty()) {
-                append("\n\n[RESULTADOS REAIS COLETADOS AGORA NA INTERNET]:\n")
+                append("\n\n[DADOS REAIS COLETADOS AGORA DA INTERNET]:\n")
                 uniqueHits.forEachIndexed { idx, h ->
                     append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
                     if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
                 }
+                append("\nUse os resultados reais acima com objetividade (sem inventar links ou valores).")
             }
         }
 
         val toolConfigs = buildList {
-            if (uniqueHits.isEmpty() && enableSearch) {
+            if (wantsRadar && uniqueHits.isEmpty() && imageBase64.isNullOrBlank()) {
                 add(listOf("google_search"))
             }
             add(emptyList())
@@ -196,14 +233,18 @@ object JavisBrain {
         var lastError = "Falha desconhecida."
         for (model in MODELS) {
             for (tools in toolConfigs) {
-                val res = callOnce(cleanKey, model, enrichedPrompt, tools)
+                val res = callOnce(
+                    apiKey = cleanKey,
+                    model = model,
+                    sysInstruction = systemInstruction(city),
+                    prompt = fullPrompt,
+                    imageBase64 = imageBase64,
+                    tools = tools
+                )
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
-                    val mergedLinks = (webLinks + sr.links).distinctBy { it.url }.take(10)
-                    val note = if (enableSearch && mergedLinks.isEmpty() && tools.isEmpty()) {
-                        "(Sem retorno automático da web agora — toque nos botões Google / OLX / ML acima para abrir direto.)\n\n"
-                    } else ""
-                    return@withContext Result.success(sr.copy(text = note + sr.text, links = mergedLinks))
+                    val merged = (webLinks + sr.links).distinctBy { it.url }.take(8)
+                    return@withContext Result.success(sr.copy(links = merged))
                 }
                 val msg = res.exceptionOrNull()?.message ?: ""
                 lastError = "$model: $msg"
@@ -218,33 +259,30 @@ object JavisBrain {
         Result.failure(IllegalStateException(lastError))
     }
 
-    private fun buildWebQueries(mission: RadarMission, query: String, city: String): List<String> {
-        val q = query.trim()
-        val c = city.trim()
-        return when (mission) {
-            RadarMission.SUPORTE -> listOf(
-                "\"preciso de tecnico\" OR \"conserto\" $q $c",
-                "assistencia tecnica suporte $q $c olx OR getninjas"
+    private fun inferChatQueries(text: String, city: String): List<String> {
+        val clean = text.replace(Regex("https?://\\S+"), "").trim()
+        val reg = city.trim()
+        return when {
+            Regex("leil[aã]o|edital|detran|receita", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> listOf(
+                "leilao barato $clean $reg receita federal OR detran OR sodre OR superbid",
+                "edital leilao $clean Brasil"
             )
-            RadarMission.VENDA -> listOf(
-                "$q preco usado olx mercado livre $c",
-                "$q promocao barato Brasil"
+            Regex("suporte|t[eé]cnico|conserto|cliente|reparo", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> listOf(
+                "\"preciso de tecnico\" OR \"conserto\" $clean $reg",
+                "servico assistencia tecnica $clean $reg olx"
             )
-            RadarMission.LEILAO -> listOf(
-                "leilao $q receita federal OR detran OR sodre OR superbid $c",
-                "edital leilao barato $q informatica eletronicos Brasil"
+            else -> listOf(
+                "$clean $reg",
+                "$clean preco olx mercado livre"
             )
-            RadarMission.LIVRE -> listOf("$q $c")
         }
     }
 
-    private fun fetchBingRss(query: String): List<WebHit> {
-        return fetchRss("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&format=rss&mkt=pt-BR")
-    }
+    private fun fetchBingRss(query: String): List<WebHit> =
+        fetchRss("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&format=rss&mkt=pt-BR")
 
-    private fun fetchGoogleNewsRss(query: String): List<WebHit> {
-        return fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(query, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419")
-    }
+    private fun fetchGoogleNewsRss(query: String): List<WebHit> =
+        fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(query, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419")
 
     private fun fetchRss(feedUrl: String): List<WebHit> {
         var conn: HttpURLConnection? = null
@@ -320,7 +358,9 @@ object JavisBrain {
     private fun callOnce(
         apiKey: String,
         model: String,
+        sysInstruction: String,
         prompt: String,
+        imageBase64: String?,
         tools: List<String>
     ): Result<SearchResult> = runCatching {
         val url = URL(
@@ -335,14 +375,23 @@ object JavisBrain {
             doOutput = true
         }
 
+        val userParts = JSONArray()
+        if (!imageBase64.isNullOrBlank()) {
+            userParts.put(JSONObject().put("inlineData", JSONObject().apply {
+                put("mimeType", "image/jpeg")
+                put("data", imageBase64)
+            }))
+        }
+        userParts.put(JSONObject().put("text", prompt))
+
         val payload = JSONObject().apply {
+            put("systemInstruction", JSONObject().apply {
+                put("parts", JSONArray().put(JSONObject().put("text", sysInstruction)))
+            })
             put(
                 "contents",
                 JSONArray().put(
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", prompt))
-                    )
+                    JSONObject().put("role", "user").put("parts", userParts)
                 )
             )
             if (tools.isNotEmpty()) {
