@@ -346,6 +346,7 @@ fun JavisAppRoot(
     var memories by remember { mutableStateOf(JavisStorage.loadMemories(context)) }
     var inputText by remember { mutableStateOf("") }
     var forceWeb by remember { mutableStateOf(false) }
+    var strongBrain by remember { mutableStateOf(JavisStorage.getStrongBrain(context)) }
     var attachedFramesB64 by remember { mutableStateOf<List<String>>(emptyList()) }
     var attachedMediaLabel by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
@@ -453,6 +454,7 @@ fun JavisAppRoot(
         JavisStorage.saveChat(context, afterUser)
         isThinking = true
 
+        val strongSnapshot = strongBrain
         scope.launch {
             val res = JavisBrain.chatWithJarvis(
                 apiKey = apiKey,
@@ -461,6 +463,7 @@ fun JavisAppRoot(
                 history = afterUser.dropLast(1),
                 memories = currentMemories,
                 forceWeb = useWeb,
+                strongBrain = strongSnapshot,
                 imageFramesBase64 = frames
             )
             isThinking = false
@@ -476,6 +479,16 @@ fun JavisAppRoot(
                 chatMessages = updated
                 JavisStorage.saveChat(context, updated)
                 if (autoVoice) onSpeak(sr.text)
+                if (text.isNotBlank()) {
+                    scope.launch {
+                        val autoFact = JavisBrain.extractAutoMemory(apiKey, text, sr.text, memories)
+                        if (!autoFact.isNullOrBlank() && memories.none { it.text.equals(autoFact, ignoreCase = true) }) {
+                            val nextMem = listOf(MemoryFact(text = autoFact, tag = "Auto", time = nowTime())) + memories
+                            memories = nextMem
+                            JavisStorage.saveMemories(context, nextMem)
+                        }
+                    }
+                }
             }.onFailure { err ->
                 val errMsg = JavisChatMsg(
                     role = "system",
@@ -580,7 +593,7 @@ fun JavisAppRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK V
+            // HEADER CIBERNÉTICO MARK VI
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -610,7 +623,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK V", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK VI", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -727,11 +740,12 @@ fun JavisAppRoot(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        HudChip("🆕 Novo Assunto", ArcCyan, ArcCyan) {
+                        HudChip("🆕 Novo", ArcCyan, ArcCyan) {
                             onStopSpeak()
                             val div = JavisChatMsg(
                                 role = "divider",
@@ -743,12 +757,19 @@ fun JavisAppRoot(
                             JavisStorage.saveChat(context, updated)
                         }
                         HudChip(
-                            label = if (forceWeb) "🌐 Web: ON" else "🌐 Web: AUTO",
+                            label = if (strongBrain) "🧠 Forte" else "🧠 Rápido",
+                            borderColor = if (strongBrain) StarkGold else BorderHud,
+                            textColor = if (strongBrain) StarkGold else TextMain
+                        ) {
+                            strongBrain = !strongBrain
+                            JavisStorage.saveStrongBrain(context, strongBrain)
+                        }
+                        HudChip(
+                            label = if (forceWeb) "🌐 +Fontes" else "🌐 Google",
                             borderColor = if (forceWeb) StarkGold else BorderHud,
-                            textColor = if (forceWeb) StarkGold else TextDim
+                            textColor = if (forceWeb) StarkGold else TextMain
                         ) { forceWeb = !forceWeb }
-                        Spacer(modifier = Modifier.weight(1f))
-                        HudChip("🗑️ Limpar", BorderHud, TextDim) {
+                        HudChip("🗑️", BorderHud, TextDim) {
                             onStopSpeak()
                             chatMessages = emptyList()
                             JavisStorage.saveChat(context, emptyList())
@@ -778,7 +799,7 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK V",
+                                        "TERMINAL LIVRE // MARK VI",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -1184,7 +1205,7 @@ fun JavisAppRoot(
                 ) {
                     ArcReactorCore(size = 112.dp, active = true, boost = true)
                     Text(
-                        "J.A.V.I.S. // MARK V",
+                        "J.A.V.I.S. // MARK VI",
                         color = ArcCyan,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -1290,7 +1311,7 @@ fun JavisAppRoot(
             },
             confirmButton = {
                 Button(
-                    onClick = { onSpeak("Sistemas Mark 5 calibrados e prontos, Faixa.") },
+                    onClick = { onSpeak("Sistemas Mark 6 calibrados e prontos, Faixa.") },
                     colors = ButtonDefaults.buttonColors(containerColor = ArcCyan)
                 ) { Text("🔊 Testar", color = Color.Black, fontWeight = FontWeight.Bold) }
             },
