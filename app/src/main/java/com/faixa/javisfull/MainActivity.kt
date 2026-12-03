@@ -633,6 +633,17 @@ fun JavisAppRoot(
                             }
                         }
                     }
+                    HudChip("🆕 Novo Assunto", ArcCyan, ArcCyan) {
+                        onStopSpeak()
+                        val div = JavisChatMsg(
+                            role = "divider",
+                            text = "Novo assunto — foco zerado",
+                            time = nowTime()
+                        )
+                        val updated = chatMessages + div
+                        chatMessages = updated
+                        JavisStorage.saveChat(context, updated)
+                    }
                     HudChip("🗑️ Limpar", BorderHud, TextDim) {
                         onStopSpeak()
                         chatMessages = emptyList()
@@ -675,6 +686,20 @@ fun JavisAppRoot(
                     }
 
                     items(chatMessages, key = { it.id }) { msg ->
+                        if (msg.role == "divider") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    "--- ◎ ${msg.text.uppercase()} • ${msg.time} ---",
+                                    color = StarkGold,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            return@items
+                        }
                         val isUser = msg.role == "user"
                         val isSys = msg.role == "system"
                         val borderCol = when {

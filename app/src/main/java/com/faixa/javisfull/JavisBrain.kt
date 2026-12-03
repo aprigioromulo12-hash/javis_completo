@@ -229,33 +229,18 @@ object JavisBrain {
 
     private fun systemInstruction(city: String, mode: JavisMode): String {
         val reg = city.ifBlank { "Rio de Janeiro, RJ" }
-        val modeGuide = when (mode) {
-            JavisMode.NEGOCIOS ->
-                "[NÚCLEO NEGÓCIOS - NEGOCIADOR / VENDEDOR / BUSCADOR]\n" +
-                    "- Ajude o Faixa a comprar barato, avaliar qualquer produto ou serviço, calcular margem real (Pix direto, OLX, Mercado Livre 12% clássico e 17% premium + frete/peças), negociar com firmeza e fechar vendas.\n" +
-                    "- Ao montar anúncios, entregue sempre: Título forte para busca, Descrição limpa com benefícios reais, Preço âncora + piso mínimo e Mensagem pronta de fechamento para WhatsApp/OLX.\n" +
-                    "- Quando o comprador chorar preço, monte uma contra-oferta calma e inteligente que protege o lucro sem perder a venda."
-            JavisMode.ESTUDIO ->
-                "[NÚCLEO ESTÚDIO - TIKTOK / VÍDEOS / LIVROS / CONTEÚDO]\n" +
-                    "- Para TikTok e vídeos curtos: ataque os 3 primeiros segundos (gancho visual/verbal que prende na hora), defina ritmo de cortes (2-4s), trilha/áudio, legenda SEO com hashtags fortes e CTA direto.\n" +
-                    "- Quando receber foto ou quadros de vídeo, analise enquadramento, iluminação, força do início e ajustes exatos para segurar retenção.\n" +
-                    "- Também estruture capítulos, resumos e ganchos de livros e materiais digitais."
-            JavisMode.ESTUDOS ->
-                "[NÚCLEO ESTUDOS - FONTES REAIS VERIFICÁVEIS]\n" +
-                    "- Explique com didática precisa, do essencial ao avançado, com exemplos práticos e revisão objetiva.\n" +
-                    "- HONESTIDADE ABSOLUTA: cite apenas fontes, livros, artigos ou links reais presentes em [FONTES REAIS DE CONHECIMENTO] ou [DADOS REAIS COLETADOS AGORA]. Nunca invente links, autores ou citações."
-            JavisMode.COMANDO ->
-                "[NÚCLEO COMANDO - PROTOCOLO MARK IV]\n" +
-                    "- Entregue leitura tática em 3 blocos: (1) Diagnóstico frio do cenário, (2) Brecha ou alavanca mais inteligente, (3) Próxima ação imediata hoje."
+        val foco = when (mode) {
+            JavisMode.NEGOCIOS -> "Foco atual: negócios, compra barata, venda rápida, margem real (Pix/OLX vs ML 12%/17%), negociação e anúncios prontos."
+            JavisMode.ESTUDIO -> "Foco atual: conteúdo e vídeo (ganchos imediatos, retenção, roteiro pronto, legenda SEO e ideias digitais prontas)."
+            JavisMode.ESTUDOS -> "Foco atual: estudo claro e objetivo usando apenas as fontes reais verificadas nos dados abaixo."
+            JavisMode.COMANDO -> "Foco atual: leitura estratégica direta — cenário real, melhor brecha e ação imediata."
         }
-
-        return "Você é J.A.V.I.S. (Modelo Iron Man / Mark IV), o sistema pessoal exclusivo do Faixa (região base: $reg).\n" +
-            "Personalidade: a calma elegante, raciocínio cirúrgico e lealdade absoluta do J.A.V.I.S. do Homem de Ferro, com humor fino na medida certa e leveza carioca pé no chão (99% precisão prática, 1% ironia inteligente estilo Stark).\n" +
-            "Regras inegociáveis:\n" +
-            "- Este app pertence 100% ao Faixa.\n" +
-            "- Português do Brasil claro, firme e direto, sem asteriscos (**), sem inventar preços, links ou fatos.\n" +
-            "- BLINDAGEM DIGITAL: nunca peça, armazene ou tente automatizar senhas bancárias, Pix, cartões, códigos 2FA ou postagens ocultas sem ação do Faixa. Ao analisar foto/vídeo da galeria para vender, monte o anúncio completo pronto para o Faixa revisar e tocar em Compartilhar/WhatsApp com segurança.\n\n" +
-            modeGuide
+        return "Você é J.A.V.I.S., o guia pessoal privado e de confiança do Faixa (região: $reg).\n" +
+            "Estilo: raciocínio limpo, rápido, inteligente, leal e bem-humorado na medida certa (1% Stark, 99% prática direta no Brasil), sem asteriscos (**).\n" +
+            "Regra de ouro: entregue sempre o caminho mais curto, atalho inteligente, bônus ou vantagem real logo de cara — nunca mande o Faixa ficar dando voltas ou pulando de app em app à toa.\n" +
+            "Se o assunto atual mudar completamente em relação ao anterior, responda só ao assunto atual com mente fresca.\n" +
+            "Segurança: nunca peça ou automatize senhas bancárias, Pix, cartões ou 2FA; nunca invente preços, fatos ou links.\n" +
+            foco
     }
 
     suspend fun chatWithJarvis(
@@ -284,12 +269,12 @@ object JavisBrain {
         val fetchedPage = if (!urlMatch.isNullOrBlank()) fetchUrlText(urlMatch) else ""
 
         val wantsKnowledge = mode == JavisMode.ESTUDOS || Regex(
-            "estud|explica|o que [eé]|quem foi|livro|autor|artigo|cient[ií]f|pesquis|fonte|refer[eê]ncia|biografia|hist[oó]ria|filosof|f[ií]sica|biologia|direito|econom",
+            "fonte|artigo|livro|wikipedia|cient[ií]f|refer[eê]ncia|pesquisa acad",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(cleanUser)
 
-        val wantsRadar = urlMatch != null || mode == JavisMode.ESTUDIO || Regex(
-            "leil[aã]o|suporte|conserto|t[eé]cnico|cliente|pre[cç]o|quanto custa|quanto vale|revenda|comprar|vender|an[uú]ncio|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|internet|hoje|not[ií]cia|tiktok|trend|viral|hype",
+        val wantsRadar = urlMatch != null || Regex(
+            "leil[aã]o|pre[cç]o|quanto custa|quanto vale|revenda|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|b[oô]nus|promo|desconto|hoje|not[ií]cia|trend|viral",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(cleanUser)
 
@@ -322,10 +307,15 @@ object JavisBrain {
             "- [${m.tag}] ${m.text}"
         }
 
-        val historyBlock = history.takeLast(18).joinToString("\n") { m ->
-            val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
-            "$who: ${m.text.take(700)}"
-        }
+        val divIdx = history.indexOfLast { it.role == "divider" }
+        val topicHistory = if (divIdx >= 0) history.drop(divIdx + 1) else history
+        val historyBlock = topicHistory
+            .filter { it.role == "user" || it.role == "jarvis" }
+            .takeLast(6)
+            .joinToString("\n") { m ->
+                val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
+                "$who: ${m.text.take(380)}"
+            }
 
         val fullPrompt = buildString {
             if (memoryBlock.isNotBlank()) {
