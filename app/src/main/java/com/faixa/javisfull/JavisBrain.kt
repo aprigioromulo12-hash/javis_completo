@@ -66,6 +66,14 @@ object JavisStorage {
             .putString("cidade_uf", city.trim()).commit()
     }
 
+    fun getStrongBrain(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("strong_brain", false)
+
+    fun saveStrongBrain(ctx: Context, strong: Boolean) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("strong_brain", strong).commit()
+    }
+
     fun getAutoVoice(ctx: Context): Boolean =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("auto_read", true)
 
@@ -194,10 +202,16 @@ private data class WebHit(
 )
 
 object JavisBrain {
-    private val MODELS = listOf(
+    private val FAST_MODELS = listOf(
         "gemini-3.1-flash-lite-preview",
         "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite"
+    )
+
+    private val STRONG_MODELS = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-pro",
+        "gemini-3.1-flash-lite-preview"
     )
 
     fun extractMemoryCandidate(userText: String): String? {
@@ -212,12 +226,8 @@ object JavisBrain {
 
     private fun systemInstruction(city: String): String {
         val reg = city.ifBlank { "Rio de Janeiro, RJ" }
-        return "Você é J.A.V.I.S. (Mark V), o guia pessoal privado e de confiança do Faixa (região: $reg).\n" +
-            "Estilo: raciocínio limpo, ágil, inteligente e calmo com leve humor estilo Tony Stark adaptado ao Brasil, sem asteriscos (**).\n" +
-            "Regra principal: entregue sempre o caminho mais curto, atalho prático, bônus ou vantagem real logo de cara — nunca mande o Faixa ficar dando voltas ou pulando de app em app sem entrega concreta.\n" +
-            "Se o Faixa mudar de assunto em relação ao histórico, ignore o assunto anterior e foque 100% no pedido atual.\n" +
-            "Se receber foto, vídeo, link ou situação pessoal, analise com clareza, discrição e utilidade imediata.\n" +
-            "Blindagem: nunca peça nem automatize senhas bancárias, Pix, cartões ou 2FA; nunca invente preços, links ou fontes reais."
+        return "Você é J.A.V.I.S., assistente pessoal do Faixa ($reg). " +
+            "Responda em português do Brasil de forma livre, natural, inteligente e direta sobre qualquer pedido, sem asteriscos (**)."
     }
 
     suspend fun chatWithJarvis(
@@ -227,18 +237,19 @@ object JavisBrain {
         history: List<JavisChatMsg>,
         memories: List<MemoryFact> = emptyList(),
         forceWeb: Boolean = false,
+        strongBrain: Boolean = false,
         imageFramesBase64: List<String> = emptyList()
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Toque em '🔑' lá em cima e cole sua chave Gemini para ativar o núcleo."))
+            return@withContext Result.failure(IllegalArgumentException("Toque em '🔑' lá em cima e cole sua chave do Gemini."))
         }
 
         val cleanUser = userText.trim().ifBlank {
             if (imageFramesBase64.size > 1) {
-                "Analise estes quadros de vídeo com foco prático: o que aparece, pontos fortes, o que melhorar e qual vantagem ou resultado tirar disso."
+                "Analise estes quadros de vídeo e me diga tudo que vê de importante."
             } else {
-                "Analise esta imagem com olhar técnico e estratégico: o que é, detalhes importantes, valor realista e melhor forma de aproveitar."
+                "Analise esta imagem e me ajude com ela."
             }
         }
 
@@ -251,7 +262,7 @@ object JavisBrain {
         ).containsMatchIn(cleanUser)
 
         val wantsRadar = forceWeb || urlMatch != null || Regex(
-            "leil[aã]o|pre[cç]o|quanto custa|quanto vale|revenda|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|b[oô]nus|promo|desconto|hoje|not[ií]cia|trend|viral",
+            "leil[aã]o|pre[cç]o|quanto custa|quanto vale|revenda|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|b[oô]nus|promo|desconto|hoje|not[ií]cia",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(cleanUser)
 
@@ -280,21 +291,21 @@ object JavisBrain {
         val combinedLinks = (uniqueKnowledge + uniqueWeb).distinctBy { it.url }
             .map { SourceLink(title = it.title, url = it.url) }
 
-        val memoryBlock = memories.take(30).joinToString("\n") { m -> "- ${m.text}" }
+        val memoryBlock = memories.take(35).joinToString("\n") { m -> "- ${m.text}" }
 
         val divIdx = history.indexOfLast { it.role == "divider" }
         val topicHistory = if (divIdx >= 0) history.drop(divIdx + 1) else history
         val historyBlock = topicHistory
             .filter { it.role == "user" || it.role == "jarvis" }
-            .takeLast(6)
+            .takeLast(12)
             .joinToString("\n") { m ->
                 val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
-                "$who: ${m.text.take(360)}"
+                "$who: ${m.text.take(650)}"
             }
 
         val fullPrompt = buildString {
             if (memoryBlock.isNotBlank()) {
-                append("[MEMÓRIA FIXA DO FAIXA]:\n").append(memoryBlock).append("\n\n")
+                append("[MEMÓRIA FIXA]:\n").append(memoryBlock).append("\n\n")
             }
             if (historyBlock.isNotBlank()) {
                 append("[CONVERSA ATUAL]:\n").append(historyBlock).append("\n\n")
@@ -302,19 +313,19 @@ object JavisBrain {
             if (imageFramesBase64.size > 1) {
                 append("[VÍDEO]: ${imageFramesBase64.size} quadros em ordem cronológica.\n\n")
             }
-            append("[PEDIDO ATUAL DO FAIXA]:\n").append(cleanUser)
+            append(cleanUser)
             if (fetchedPage.isNotBlank()) {
                 append("\n\n[CONTEÚDO DO LINK ($urlMatch)]:\n").append(fetchedPage)
             }
             if (uniqueKnowledge.isNotEmpty()) {
-                append("\n\n[FONTES REAIS DE CONHECIMENTO]:\n")
+                append("\n\n[FONTES REAIS]:\n")
                 uniqueKnowledge.forEachIndexed { idx, h ->
                     append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
                     if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
                 }
             }
             if (uniqueWeb.isNotEmpty()) {
-                append("\n\n[DADOS REAIS DA INTERNET AGORA]:\n")
+                append("\n\n[RESULTADOS DA WEB]:\n")
                 uniqueWeb.forEachIndexed { idx, h ->
                     append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
                     if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
@@ -323,14 +334,15 @@ object JavisBrain {
         }
 
         val toolConfigs = buildList {
-            if ((wantsRadar || wantsKnowledge) && combinedLinks.isEmpty() && imageFramesBase64.isEmpty()) {
+            if (imageFramesBase64.isEmpty()) {
                 add(listOf("google_search"))
             }
             add(emptyList())
         }
 
+        val models = if (strongBrain) STRONG_MODELS else FAST_MODELS
         var lastError = "Falha desconhecida."
-        for (model in MODELS) {
+        for (model in models) {
             for (tools in toolConfigs) {
                 val res = callOnce(
                     apiKey = cleanKey,
@@ -342,7 +354,7 @@ object JavisBrain {
                 )
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
-                    val merged = (combinedLinks + sr.links).distinctBy { it.url }.take(10)
+                    val merged = (sr.links + combinedLinks).distinctBy { it.url }.take(10)
                     return@withContext Result.success(sr.copy(links = merged))
                 }
                 val msg = res.exceptionOrNull()?.message ?: ""
@@ -356,6 +368,34 @@ object JavisBrain {
             }
         }
         Result.failure(IllegalStateException(lastError))
+    }
+
+    suspend fun extractAutoMemory(
+        apiKey: String,
+        userText: String,
+        replyText: String,
+        existing: List<MemoryFact>
+    ): String? = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.replace(Regex("\\s+"), "")
+        if (cleanKey.isBlank() || userText.trim().length < 15) return@withContext null
+
+        val existingTxt = existing.take(25).joinToString("\n") { "- ${it.text}" }.ifBlank { "(vazia)" }
+        val prompt = "Analise a mensagem do Faixa abaixo. Se houver algum fato pessoal duradouro, meta, projeto, preferência ou decisão importante que ainda NÃO esteja na memória fixa, responda APENAS com 1 frase curta e objetiva (máx 140 caracteres) para guardar. Caso contrário, responda exatamente: NADA\n\n" +
+            "Memória atual:\n$existingTxt\n\nFaixa disse: ${userText.take(400)}\nResposta resumida: ${replyText.take(250)}"
+
+        val res = callOnce(
+            apiKey = cleanKey,
+            model = FAST_MODELS.first(),
+            sysInstruction = "Extraia fatos permanentes curtos ou responda exatamente NADA.",
+            prompt = prompt,
+            imageFramesBase64 = emptyList(),
+            tools = emptyList()
+        )
+        val out = res.getOrNull()?.text?.trim()?.replace("\n", " ") ?: return@withContext null
+        if (out.equals("NADA", ignoreCase = true) || out.startsWith("NADA", ignoreCase = true)) return@withContext null
+        if (out.length !in 10..180) return@withContext null
+        if (existing.any { it.text.equals(out, ignoreCase = true) }) return@withContext null
+        out
     }
 
     private fun inferChatQueries(text: String, city: String): List<String> {
@@ -390,7 +430,7 @@ object JavisBrain {
             conn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/5.0")
+                setRequestProperty("User-Agent", "JavisAndroid/6.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -422,7 +462,7 @@ object JavisBrain {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/5.0")
+                setRequestProperty("User-Agent", "JavisAndroid/6.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -464,7 +504,7 @@ object JavisBrain {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/5.0")
+                setRequestProperty("User-Agent", "JavisAndroid/6.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })

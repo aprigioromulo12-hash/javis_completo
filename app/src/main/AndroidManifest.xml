@@ -6,7 +6,7 @@
     <application
         android:allowBackup="true"
         android:icon="@drawable/ic_javis"
-        android:label="J.A.V.I.S. V5"
+        android:label="J.A.V.I.S."
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
             android:name=".MainActivity"
