@@ -1,9 +1,11 @@
 package com.faixa.javisfull
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -37,8 +39,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -46,39 +50,50 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val BgDark = Color(0xFF060C14)
-private val CardDark = Color(0xFF0E1824)
-private val BorderDark = Color(0xFF1A334D)
-private val Cyan = Color(0xFF00E5FF)
-private val Green = Color(0xFF00E676)
-private val Amber = Color(0xFFFFB300)
-private val RedSoft = Color(0xFFFF5252)
+private val BgHud = Color(0xFF050A12)
+private val PanelHud = Color(0xFF0A1422)
+private val PanelInner = Color(0xFF0F1E33)
+private val BorderHud = Color(0xFF1A3A5C)
+private val ArcCyan = Color(0xFF00E5FF)
+private val StarkGold = Color(0xFFFFC107)
+private val ArmorRed = Color(0xFFE53935)
+private val GreenOk = Color(0xFF00E676)
 private val TextMain = Color(0xFFEAF4FF)
 private val TextDim = Color(0xFF8AA6C1)
+
+data class VoiceOption(
+    val id: String,
+    val label: String
+)
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val mainHandler = Handler(Looper.getMainLooper())
     private var isSpeakingState by mutableStateOf(false)
+    private var voiceOptionsState by mutableStateOf<List<VoiceOption>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(background = BgDark, surface = CardDark)) {
+            MaterialTheme(colorScheme = darkColorScheme(background = BgHud, surface = PanelHud)) {
                 JavisAppRoot(
                     isSpeaking = isSpeakingState,
+                    voiceOptions = voiceOptionsState,
                     onSpeak = ::speakText,
-                    onStopSpeak = ::stopSpeaking
+                    onStopSpeak = ::stopSpeaking,
+                    onRefreshVoices = ::refreshVoices
                 )
             }
         }
@@ -88,6 +103,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         if (status == TextToSpeech.SUCCESS) {
             tts?.language = Locale("pt", "BR")
             ttsReady = true
+            refreshVoices()
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     mainHandler.post { isSpeakingState = true }
@@ -102,12 +118,45 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun refreshVoices() {
+        if (!ttsReady) return
+        val opts = runCatching {
+            tts?.voices.orEmpty()
+                .filter { it.locale?.language.equals("pt", ignoreCase = true) }
+                .sortedWith(
+                    compareByDescending<android.speech.tts.Voice> {
+                        it.locale?.country.equals("BR", ignoreCase = true)
+                    }.thenBy { it.isNetworkConnectionRequired }.thenBy { it.name }
+                )
+                .map { v ->
+                    val tag = v.locale?.toLanguageTag() ?: "pt-BR"
+                    val shortName = v.name.substringAfterLast("-").take(20)
+                    val net = if (v.isNetworkConnectionRequired) "online" else "local"
+                    VoiceOption(v.name, "$tag • $shortName ($net)")
+                }
+        }.getOrDefault(emptyList())
+        mainHandler.post { voiceOptionsState = opts }
+    }
+
     private fun speakText(raw: String) {
         if (!ttsReady || raw.isBlank()) return
-        val clean = raw.replace(Regex("https?://\\S+"), "").replace("**", "").take(900).trim()
+        val clean = raw.replace(Regex("https?://\\S+"), "").replace("**", "").take(1100).trim()
         if (clean.isBlank()) return
-        tts?.setPitch(0.90f)
-        tts?.setSpeechRate(1.06f)
+
+        val savedName = JavisStorage.getVoiceName(this)
+        val rate = JavisStorage.getVoiceRate(this)
+        val pitch = JavisStorage.getVoicePitch(this)
+
+        runCatching {
+            if (savedName.isNotBlank()) {
+                val match = tts?.voices?.firstOrNull { it.name == savedName }
+                if (match != null) tts?.voice = match else tts?.language = Locale("pt", "BR")
+            } else {
+                tts?.language = Locale("pt", "BR")
+            }
+        }
+        tts?.setSpeechRate(rate)
+        tts?.setPitch(pitch)
         tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "jarvis_msg")
     }
 
@@ -123,14 +172,53 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     }
 }
 
+private fun scaleBitmapForAi(bmp: Bitmap, maxDim: Int): Bitmap {
+    val curMax = maxOf(bmp.width, bmp.height)
+    if (curMax <= maxDim) return bmp
+    val ratio = maxDim.toFloat() / curMax.toFloat()
+    val w = (bmp.width * ratio).toInt().coerceAtLeast(1)
+    val h = (bmp.height * ratio).toInt().coerceAtLeast(1)
+    return Bitmap.createScaledBitmap(bmp, w, h, true)
+}
+
+private suspend fun extractVideoFramesBase64(context: Context, uri: Uri): List<String> =
+    withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        val frames = mutableListOf<String>()
+        try {
+            retriever.setDataSource(context, uri)
+            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            val pointsUs = if (durMs > 1200L) {
+                listOf(0.10, 0.35, 0.65, 0.85).map { (durMs * 1000.0 * it).toLong() }
+            } else {
+                listOf(0L)
+            }
+            for (tUs in pointsUs) {
+                val bmp = retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                val scaled = scaleBitmapForAi(bmp, 640)
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 74, out)
+                frames.add(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                if (scaled !== bmp) scaled.recycle()
+                bmp.recycle()
+            }
+        } finally {
+            runCatching { retriever.release() }
+        }
+        frames
+    }
+
 @Composable
 fun JavisAppRoot(
     isSpeaking: Boolean,
+    voiceOptions: List<VoiceOption>,
     onSpeak: (String) -> Unit,
-    onStopSpeak: () -> Unit
+    onStopSpeak: () -> Unit,
+    onRefreshVoices: () -> Unit
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
@@ -139,11 +227,21 @@ fun JavisAppRoot(
     var cityUf by remember { mutableStateOf(JavisStorage.getCity(context)) }
     var showConfigBox by remember { mutableStateOf(apiKey.isBlank()) }
 
+    var activeMode by remember { mutableStateOf(JavisStorage.getMode(context)) }
     var chatMessages by remember { mutableStateOf(JavisStorage.loadChat(context)) }
+    var memories by remember { mutableStateOf(JavisStorage.loadMemories(context)) }
     var inputText by remember { mutableStateOf("") }
-    var attachedImageB64 by remember { mutableStateOf<String?>(null) }
+    var attachedFramesB64 by remember { mutableStateOf<List<String>>(emptyList()) }
+    var attachedMediaLabel by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
-    var autoVoice by remember { mutableStateOf(true) }
+
+    var autoVoice by remember { mutableStateOf(JavisStorage.getAutoVoice(context)) }
+    var voiceName by remember { mutableStateOf(JavisStorage.getVoiceName(context)) }
+    var voiceRate by remember { mutableStateOf(JavisStorage.getVoiceRate(context)) }
+    var voicePitch by remember { mutableStateOf(JavisStorage.getVoicePitch(context)) }
+    var showVoiceDialog by remember { mutableStateOf(false) }
+    var showMemoryDialog by remember { mutableStateOf(false) }
+    var newMemoryText by remember { mutableStateOf("") }
 
     var mission by remember { mutableStateOf(RadarMission.LEILAO) }
     var radarQuery by remember { mutableStateOf("") }
@@ -155,12 +253,8 @@ fun JavisAppRoot(
     var sentQuery by remember { mutableStateOf("") }
     var sentMinutes by remember { mutableStateOf("5") }
     var sentActive by remember { mutableStateOf(false) }
-    var sentLogs by remember { mutableStateOf(listOf("Sentinela parado. Defina o alvo e ative para vigiar automaticamente.")) }
+    var sentLogs by remember { mutableStateOf(listOf("Sentinela em espera. Defina o alvo e ative o rastreamento.")) }
     var sentLinks by remember { mutableStateOf<List<SourceLink>>(emptyList()) }
-
-    var cofreList by remember { mutableStateOf(JavisStorage.loadCofre(context)) }
-    var cofreDesc by remember { mutableStateOf("") }
-    var cofreValor by remember { mutableStateOf("") }
 
     LaunchedEffect(chatMessages.size, tabIndex) {
         if (chatMessages.isNotEmpty() && tabIndex == 0) {
@@ -181,12 +275,27 @@ fun JavisAppRoot(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(intent, "Enviar"))
+        context.startActivity(Intent.createChooser(intent, "Compartilhar com"))
     }
 
-    fun submitToJarvis(rawPrompt: String, imgB64: String? = attachedImageB64) {
+    fun saveFact(raw: String, tag: String = activeMode.label) {
+        val clean = raw.trim().take(280)
+        if (clean.isBlank()) return
+        if (memories.any { it.text.equals(clean, ignoreCase = true) }) {
+            Toast.makeText(context, "Já está salvo na memória.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val updated = listOf(MemoryFact(text = clean, tag = tag, time = nowTime())) + memories
+        memories = updated
+        JavisStorage.saveMemories(context, updated)
+        Toast.makeText(context, "Salvo na memória fixa!", Toast.LENGTH_SHORT).show()
+    }
+
+    fun submitToJarvis(rawPrompt: String, framesOverride: List<String>? = null, mediaLabelOverride: String? = null) {
         val text = rawPrompt.trim()
-        if ((text.isBlank() && imgB64.isNullOrBlank()) || isThinking) return
+        val frames = framesOverride ?: attachedFramesB64
+        val mLabel = mediaLabelOverride ?: attachedMediaLabel
+        if ((text.isBlank() && frames.isEmpty()) || isThinking) return
         if (apiKey.isBlank()) {
             showConfigBox = true
             Toast.makeText(context, "Cole sua chave Gemini ali em cima primeiro.", Toast.LENGTH_SHORT).show()
@@ -195,26 +304,40 @@ fun JavisAppRoot(
 
         onStopSpeak()
         inputText = ""
-        attachedImageB64 = null
+        attachedFramesB64 = emptyList()
+        attachedMediaLabel = ""
+
+        var currentMemories = memories
+        val memCandidate = JavisBrain.extractMemoryCandidate(text)
+        if (memCandidate != null && currentMemories.none { it.text.equals(memCandidate, ignoreCase = true) }) {
+            currentMemories = listOf(MemoryFact(text = memCandidate, tag = activeMode.label, time = nowTime())) + currentMemories
+            memories = currentMemories
+            JavisStorage.saveMemories(context, currentMemories)
+            Toast.makeText(context, "Memória anotada automaticamente!", Toast.LENGTH_SHORT).show()
+        }
 
         val userMsg = JavisChatMsg(
             role = "user",
-            text = if (text.isBlank()) "[Foto enviada para análise]" else text,
+            text = if (text.isBlank()) "[$mLabel enviado para análise]" else text,
             time = nowTime(),
-            hasImage = !imgB64.isNullOrBlank()
+            mediaLabel = mLabel,
+            modeTag = activeMode.label
         )
         val afterUser = chatMessages + userMsg
         chatMessages = afterUser
         JavisStorage.saveChat(context, afterUser)
         isThinking = true
 
+        val modeSnapshot = activeMode
         scope.launch {
             val res = JavisBrain.chatWithJarvis(
                 apiKey = apiKey,
                 city = cityUf,
                 userText = text,
                 history = afterUser.dropLast(1),
-                imageBase64 = imgB64
+                memories = currentMemories,
+                mode = modeSnapshot,
+                imageFramesBase64 = frames
             )
             isThinking = false
             res.onSuccess { sr ->
@@ -222,7 +345,8 @@ fun JavisAppRoot(
                     role = "jarvis",
                     text = sr.text,
                     time = nowTime(),
-                    links = sr.links
+                    links = sr.links,
+                    modeTag = "${modeSnapshot.label} • ${sr.modelUsed}"
                 )
                 val updated = chatMessages + replyMsg
                 chatMessages = updated
@@ -246,9 +370,7 @@ fun JavisAppRoot(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull().orEmpty()
-            if (spoken.isNotBlank()) {
-                submitToJarvis(spoken)
-            }
+            if (spoken.isNotBlank()) submitToJarvis(spoken)
         }
     }
 
@@ -256,20 +378,45 @@ fun JavisAppRoot(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching
-                val maxDim = maxOf(bmp.width, bmp.height)
-                val scaled = if (maxDim > 1024) {
-                    val ratio = 1024f / maxDim.toFloat()
-                    Bitmap.createScaledBitmap(bmp, (bmp.width * ratio).toInt(), (bmp.height * ratio).toInt(), true)
-                } else bmp
-                val out = ByteArrayOutputStream()
-                scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                attachedImageB64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-                Toast.makeText(context, "Foto anexada! Digite ou envie.", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Não consegui ler essa foto.", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val b64 = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+                        val scaled = scaleBitmapForAi(bmp, 1024)
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                        val res = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                        if (scaled !== bmp) scaled.recycle()
+                        bmp.recycle()
+                        res
+                    }.getOrNull()
+                }
+                if (b64 != null) {
+                    attachedFramesB64 = listOf(b64)
+                    attachedMediaLabel = "📷 Foto pronta"
+                    Toast.makeText(context, "Foto anexada! Digite ou envie.", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Não consegui ler essa foto.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val videoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            Toast.makeText(context, "Lendo quadros do vídeo...", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val frames = runCatching { extractVideoFramesBase64(context, uri) }.getOrDefault(emptyList())
+                if (frames.isNotEmpty()) {
+                    attachedFramesB64 = frames
+                    attachedMediaLabel = "🎬 Vídeo (${frames.size} quadros)"
+                    Toast.makeText(context, "Vídeo pronto (${frames.size} quadros)!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Não consegui ler esse vídeo.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -282,8 +429,10 @@ fun JavisAppRoot(
             val res = JavisBrain.chatWithJarvis(
                 apiKey = apiKey,
                 city = cityUf,
-                userText = "Faça varredura rápida de oportunidades reais agora para: $sentQuery em $cityUf. Resuma em até 6 linhas objetivas com o que achou de mais barato/urgente.",
-                history = emptyList()
+                userText = "Varredura rápida e realista agora para: $sentQuery em $cityUf. Resuma em até 6 linhas objetivas o que há de mais vantajoso.",
+                history = emptyList(),
+                memories = memories,
+                mode = JavisMode.NEGOCIOS
             )
             res.onSuccess { sr ->
                 sentLogs = (listOf("[$hora] (${sr.modelUsed})\n${sr.text}") + sentLogs).take(12)
@@ -301,43 +450,50 @@ fun JavisAppRoot(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(BgDark)
+            .background(BgHud)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        // MARK IV HUD TOP BAR
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(CardDark)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(PanelHud)
+                .border(1.dp, BorderHud)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
-                Text("J.A.V.I.S.", color = Cyan, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, letterSpacing = 1.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("◎", color = ArcCyan, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("J.A.V.I.S.", color = ArcCyan, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, letterSpacing = 1.sp)
+                    Text("MARK IV", color = StarkGold, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                }
                 Text(
-                    text = if (apiKey.isBlank()) "OFFLINE • Cole a chave" else "ONLINE • VOZ + WEB RADAR",
-                    color = if (apiKey.isBlank()) Amber else Green,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
+                    text = if (apiKey.isBlank()) "SISTEMA OFFLINE • COLE A CHAVE" else "STARK HUD • ${activeMode.subtitle.uppercase()}",
+                    color = if (apiKey.isBlank()) ArmorRed else GreenOk,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                HudChip(
-                    label = if (autoVoice) "🔊 Voz ON" else "🔇 Mudo",
-                    borderColor = if (autoVoice) Cyan else BorderDark,
-                    textColor = if (autoVoice) Cyan else TextDim
-                ) {
-                    autoVoice = !autoVoice
-                    if (!autoVoice) onStopSpeak()
-                }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (isSpeaking) {
-                    HudChip(label = "⏹️", borderColor = RedSoft, textColor = RedSoft) { onStopSpeak() }
+                    HudChip("⏹️", ArmorRed, ArmorRed) { onStopSpeak() }
+                }
+                HudChip("⚙️ Voz", if (autoVoice) ArcCyan else BorderHud, if (autoVoice) ArcCyan else TextDim) {
+                    onRefreshVoices()
+                    showVoiceDialog = true
+                }
+                HudChip("🧠 ${memories.size}", StarkGold, StarkGold) {
+                    showMemoryDialog = true
                 }
                 HudChip(
-                    label = if (showConfigBox) "▲ Fechar" else "🔑 Chave",
-                    borderColor = if (apiKey.isBlank()) Amber else BorderDark,
-                    textColor = if (apiKey.isBlank()) Amber else TextMain
+                    label = if (showConfigBox) "▲" else "🔑",
+                    borderColor = if (apiKey.isBlank()) ArmorRed else BorderHud,
+                    textColor = if (apiKey.isBlank()) ArmorRed else TextMain
                 ) { showConfigBox = !showConfigBox }
             }
         }
@@ -346,8 +502,8 @@ fun JavisAppRoot(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF0B1420))
-                    .border(1.dp, BorderDark)
+                    .background(Color(0xFF08111D))
+                    .border(1.dp, StarkGold.copy(alpha = 0.5f))
                     .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -373,13 +529,13 @@ fun JavisAppRoot(
                     )
                 }
                 if (apiKey.isNotBlank()) {
-                    Text("Chave salva localmente! Toque em '▲ Fechar' acima.", color = Green, fontSize = 11.sp)
+                    Text("Chave salva localmente! Toque em '▲' acima para recolher.", color = GreenOk, fontSize = 11.sp)
                 }
             }
         }
 
-        val tabs = listOf("J.A.V.I.S.", "RADAR", "SENTINELA", "COFRE")
-        TabRow(selectedTabIndex = tabIndex, containerColor = CardDark, contentColor = Cyan) {
+        val tabs = listOf("J.A.V.I.S.", "RADAR", "SENTINELA")
+        TabRow(selectedTabIndex = tabIndex, containerColor = PanelHud, contentColor = ArcCyan) {
             tabs.forEachIndexed { idx, title ->
                 Tab(
                     selected = tabIndex == idx,
@@ -388,7 +544,8 @@ fun JavisAppRoot(
                         Text(
                             title,
                             fontSize = 11.sp,
-                            fontWeight = if (tabIndex == idx) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (tabIndex == idx) FontWeight.ExtraBold else FontWeight.Normal,
+                            color = if (tabIndex == idx) ArcCyan else TextDim,
                             maxLines = 1
                         )
                     }
@@ -397,26 +554,86 @@ fun JavisAppRoot(
         }
 
         when (tabIndex) {
-            // ================= ABA 0: J.A.V.I.S. CHAT + VOZ + FOTO + WEB =================
+            // ================= ABA 0: J.A.V.I.S. MARK IV HUD =================
             0 -> Column(modifier = Modifier.fillMaxSize()) {
+                // 4 NÚCLEOS DO FAIXA
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF09121D))
+                        .background(Color(0xFF07101C))
                         .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    HudChip("🔨 Leilão Barato", Cyan, Cyan) {
-                        inputText = "Jarvis, procura leilão barato hoje de informática e eletrônicos em $cityUf"
+                    JavisMode.entries.forEach { m ->
+                        val selected = activeMode == m
+                        HudChip(
+                            label = m.label,
+                            borderColor = if (selected) StarkGold else BorderHud,
+                            textColor = if (selected) StarkGold else TextDim
+                        ) {
+                            activeMode = m
+                            JavisStorage.saveMode(context, m)
+                        }
                     }
-                    HudChip("🛠️ Suporte TI", Green, Green) {
-                        inputText = "Jarvis, procura oportunidades e onde achar gente precisando de técnico de computador e celular em $cityUf"
+                }
+
+                // ATALHOS CONTEXTUAIS POR NÚCLEO
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF060E18))
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    when (activeMode) {
+                        JavisMode.NEGOCIOS -> {
+                            HudChip("🏷️ Criar Anúncio", ArcCyan, ArcCyan) {
+                                inputText = "Jarvis, monte um anúncio campeão (título, descrição, preço âncora, piso mínimo e msg WhatsApp) para vender: "
+                            }
+                            HudChip("🤝 Fechar Cliente", GreenOk, GreenOk) {
+                                inputText = "Jarvis, o cliente mandou a seguinte proposta/objeção, me dê a melhor resposta firme pra fechar: "
+                            }
+                            HudChip("🔎 Buscar Preço/Leilão", StarkGold, StarkGold) {
+                                inputText = "Jarvis, pesquise preço real de mercado, margem segura e oportunidades em $cityUf para: "
+                            }
+                        }
+                        JavisMode.ESTUDIO -> {
+                            HudChip("🪝 Gancho 3s TikTok", StarkGold, StarkGold) {
+                                inputText = "Jarvis, crie 5 ganchos de 3 segundos que prendem atenção no TikTok para o tema: "
+                            }
+                            HudChip("📱 Tendências Hoje", ArcCyan, ArcCyan) {
+                                inputText = "Jarvis, o que está em alta no TikTok Brasil hoje para conteúdo de: "
+                            }
+                            HudChip("✂️ Roteiro & Cortes", GreenOk, GreenOk) {
+                                inputText = "Jarvis, monte roteiro curto com marcação de cortes, áudio, legenda SEO e CTA para: "
+                            }
+                        }
+                        JavisMode.ESTUDOS -> {
+                            HudChip("📖 Explicar + Fontes", ArcCyan, ArcCyan) {
+                                inputText = "Jarvis, me explique com clareza e traga fontes reais (Wikipedia, livros e artigos) sobre: "
+                            }
+                            HudChip("📚 Indicar Livros", StarkGold, StarkGold) {
+                                inputText = "Jarvis, busque livros reais e confiáveis com links verificados para estudar: "
+                            }
+                            HudChip("🔬 Artigos & Resumo", GreenOk, GreenOk) {
+                                inputText = "Jarvis, busque artigos reais e resuma os pontos principais de: "
+                            }
+                        }
+                        JavisMode.COMANDO -> {
+                            HudChip("🧭 Diagnóstico Stark", ArcCyan, ArcCyan) {
+                                inputText = "Jarvis, faça leitura fria de cenário, brecha inteligente e próximo passo hoje para: "
+                            }
+                            HudChip("⚖️ Risco x Retorno", StarkGold, StarkGold) {
+                                inputText = "Jarvis, analise riscos ocultos, margem de segurança e se vale entrar nisso: "
+                            }
+                            HudChip("🎯 Plano 7 Dias", GreenOk, GreenOk) {
+                                inputText = "Jarvis, trace um plano enxuto de 7 dias com metas reais para: "
+                            }
+                        }
                     }
-                    HudChip("💰 Avaliar Preço", Amber, Amber) {
-                        inputText = "Jarvis, qual o preço real de mercado e margem segura para revender: "
-                    }
-                    HudChip("🗑️ Limpar Chat", BorderDark, TextDim) {
+                    HudChip("🗑️ Limpar", BorderHud, TextDim) {
                         onStopSpeak()
                         chatMessages = emptyList()
                         JavisStorage.saveChat(context, emptyList())
@@ -438,18 +655,17 @@ fun JavisAppRoot(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(CardDark)
-                                    .border(1.dp, Cyan.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                                    .background(PanelHud)
+                                    .border(1.dp, ArcCyan.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
                                     .padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("⚡ SISTEMA J.A.V.I.S. ATIVO", color = Cyan, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                Text("◎ INTERFACE MARK IV ONLINE", color = ArcCyan, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                                 Text(
-                                    "Fale no microfone (🎙️), envie foto (📷) ou escreva qualquer coisa aqui embaixo.\n\n" +
-                                        "Exemplos prontos:\n" +
-                                        "• \"Jarvis, acha leilão barato de notebook no RJ\"\n" +
-                                        "• \"Jarvis, cliente pediu conserto de iPhone, quanto cobrar?\"\n" +
-                                        "• Cole um link de anúncio para eu analisar se dá lucro.",
+                                    "Às suas ordens, Faixa. Escolha um núcleo acima (Negócios, Estúdio, Estudos ou Comando) ou fale direto no microfone.\n\n" +
+                                        "• Foto (📷) ou Vídeo (🎬): analiso produtos para venda ou ritmo de corte para TikTok.\n" +
+                                        "• Estudos (📚): pesquisa conectada a Wikipedia, Google Books e OpenAlex com links reais.\n" +
+                                        "• Memória (🧠): diga \"lembra que...\" ou toque em 💾 em qualquer mensagem.",
                                     color = TextMain,
                                     fontSize = 13.sp,
                                     lineHeight = 19.sp
@@ -462,14 +678,14 @@ fun JavisAppRoot(
                         val isUser = msg.role == "user"
                         val isSys = msg.role == "system"
                         val borderCol = when {
-                            isUser -> Amber
-                            isSys -> RedSoft
-                            else -> Cyan
+                            isUser -> StarkGold
+                            isSys -> ArmorRed
+                            else -> ArcCyan
                         }
                         val bgCol = when {
-                            isUser -> Color(0xFF1D180E)
-                            isSys -> Color(0xFF231114)
-                            else -> CardDark
+                            isUser -> Color(0xFF1B1609)
+                            isSys -> Color(0xFF230F12)
+                            else -> PanelHud
                         }
 
                         Column(
@@ -478,7 +694,7 @@ fun JavisAppRoot(
                         ) {
                             Column(
                                 modifier = Modifier
-                                    .widthIn(max = 335.dp)
+                                    .widthIn(max = 340.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(bgCol)
                                     .border(1.dp, borderCol, RoundedCornerShape(12.dp))
@@ -498,18 +714,31 @@ fun JavisAppRoot(
                                         },
                                         color = borderCol,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                         if (msg.role == "jarvis") {
                                             Text("🔊", fontSize = 13.sp, modifier = Modifier.clickable { onSpeak(msg.text) })
                                         }
-                                        Text("📲", fontSize = 13.sp, modifier = Modifier.clickable { shareText(msg.text) })
+                                        Text("📋", fontSize = 13.sp, modifier = Modifier.clickable {
+                                            clipboard.setText(AnnotatedString(msg.text))
+                                            Toast.makeText(context, "Copiado!", Toast.LENGTH_SHORT).show()
+                                        })
+                                        Text("💾", fontSize = 13.sp, modifier = Modifier.clickable {
+                                            saveFact(msg.text, msg.modeTag.ifBlank { activeMode.label })
+                                        })
+                                        Text("📤", fontSize = 13.sp, modifier = Modifier.clickable { shareText(msg.text) })
                                     }
                                 }
 
-                                if (msg.hasImage) {
-                                    Text("📷 Foto anexada", color = Amber, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                if (msg.modeTag.isNotBlank() && msg.role == "jarvis") {
+                                    Text(msg.modeTag, color = TextDim, fontSize = 10.sp)
+                                }
+                                if (msg.mediaLabel.isNotBlank()) {
+                                    Text(msg.mediaLabel, color = StarkGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
 
                                 SelectionContainer {
@@ -517,18 +746,18 @@ fun JavisAppRoot(
                                 }
 
                                 if (msg.links.isNotEmpty()) {
-                                    Text("🔎 Fontes / Links:", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    msg.links.take(6).forEach { lk ->
+                                    Text("🔎 Fontes Verificadas:", color = ArcCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    msg.links.take(8).forEach { lk ->
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF132538))
-                                                .border(1.dp, Cyan.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                                                .background(PanelInner)
+                                                .border(1.dp, ArcCyan.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
                                                 .clickable { openExternal(lk.url) }
                                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                                         ) {
-                                            Text("🔗 ${lk.title}", color = Cyan, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -541,46 +770,54 @@ fun JavisAppRoot(
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(CardDark)
-                                    .border(1.dp, Cyan, RoundedCornerShape(10.dp))
+                                    .background(PanelHud)
+                                    .border(1.dp, ArcCyan, RoundedCornerShape(10.dp))
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                CircularProgressIndicator(color = Cyan, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                Text("J.A.V.I.S. analisando e varrendo a web...", color = Cyan, fontSize = 12.sp)
+                                CircularProgressIndicator(color = ArcCyan, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                Text("J.A.V.I.S. processando telemetria e fontes...", color = ArcCyan, fontSize = 12.sp)
                             }
                         }
                     }
                 }
 
-                if (attachedImageB64 != null) {
+                if (attachedFramesB64.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF102230))
+                            .background(Color(0xFF0D2032))
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("📷 Foto pronta para enviar com sua pergunta", color = Green, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("✖ Remover", color = RedSoft, fontSize = 12.sp, modifier = Modifier.clickable { attachedImageB64 = null })
+                        Text("$attachedMediaLabel — pronto para envio", color = GreenOk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("✖ Remover", color = ArmorRed, fontSize = 12.sp, modifier = Modifier.clickable {
+                            attachedFramesB64 = emptyList()
+                            attachedMediaLabel = ""
+                        })
                     }
                 }
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(CardDark)
-                        .border(1.dp, BorderDark)
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
+                        .background(PanelHud)
+                        .border(1.dp, BorderHud)
+                        .padding(horizontal = 6.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     IconButton(
                         onClick = { imageLauncher.launch(arrayOf("image/*")) },
-                        modifier = Modifier.size(38.dp)
-                    ) { Text("📷", fontSize = 19.sp) }
+                        modifier = Modifier.size(34.dp)
+                    ) { Text("📷", fontSize = 18.sp) }
+
+                    IconButton(
+                        onClick = { videoLauncher.launch(arrayOf("video/*")) },
+                        modifier = Modifier.size(34.dp)
+                    ) { Text("🎬", fontSize = 18.sp) }
 
                     IconButton(
                         onClick = {
@@ -595,17 +832,17 @@ fun JavisAppRoot(
                                 Toast.makeText(context, "Microfone indisponível neste aparelho.", Toast.LENGTH_SHORT).show()
                             }
                         },
-                        modifier = Modifier.size(38.dp)
-                    ) { Text("🎙️", fontSize = 19.sp) }
+                        modifier = Modifier.size(34.dp)
+                    ) { Text("🎙️", fontSize = 18.sp) }
 
                     OutlinedTextField(
                         value = inputText,
                         onValueChange = { inputText = it },
-                        placeholder = { Text("Fale com o J.A.V.I.S....", color = TextDim, fontSize = 13.sp) },
+                        placeholder = { Text("Comando pro J.A.V.I.S....", color = TextDim, fontSize = 13.sp) },
                         maxLines = 3,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Cyan,
-                            unfocusedBorderColor = BorderDark,
+                            focusedBorderColor = ArcCyan,
+                            unfocusedBorderColor = BorderHud,
                             focusedTextColor = TextMain,
                             unfocusedTextColor = TextMain
                         ),
@@ -615,8 +852,8 @@ fun JavisAppRoot(
 
                     Button(
                         onClick = { submitToJarvis(inputText) },
-                        enabled = !isThinking && (inputText.isNotBlank() || attachedImageB64 != null),
-                        colors = ButtonDefaults.buttonColors(containerColor = Cyan),
+                        enabled = !isThinking && (inputText.isNotBlank() || attachedFramesB64.isNotEmpty()),
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                         shape = RoundedCornerShape(10.dp)
                     ) {
@@ -633,14 +870,14 @@ fun JavisAppRoot(
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Atalhos diretos de garimpo na internet + Calculadora:", color = TextDim, fontSize = 12.sp)
+                Text("Atalhos diretos de garimpo na web + Calculadora de margem:", color = TextDim, fontSize = 12.sp)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     RadarMission.entries.forEach { m ->
                         val selected = mission == m
-                        HudChip(m.label, if (selected) Cyan else BorderDark, if (selected) Cyan else TextMain) {
+                        HudChip(m.label, if (selected) ArcCyan else BorderHud, if (selected) ArcCyan else TextMain) {
                             mission = m
                         }
                     }
@@ -663,41 +900,43 @@ fun JavisAppRoot(
                             else -> "$qEnc preco"
                         }
                         openExternal("https://www.google.com/search?q=${URLEncoder.encode(googleQ, "UTF-8")}")
-                    }, border = BorderStroke(1.dp, Cyan)) { Text("🌐 Google", color = Cyan, fontSize = 12.sp) }
+                    }, border = BorderStroke(1.dp, ArcCyan)) { Text("🌐 Google", color = ArcCyan, fontSize = 12.sp) }
 
                     OutlinedButton(onClick = {
                         val url = if (mission == RadarMission.SUPORTE) "https://www.olx.com.br/servicos?q=$prodEnc"
                         else "https://www.olx.com.br/brasil?q=$prodEnc"
                         openExternal(url)
-                    }, border = BorderStroke(1.dp, Amber)) { Text("🟠 OLX", color = Amber, fontSize = 12.sp) }
+                    }, border = BorderStroke(1.dp, StarkGold)) { Text("🟠 OLX", color = StarkGold, fontSize = 12.sp) }
 
                     OutlinedButton(onClick = {
                         openExternal("https://lista.mercadolivre.com.br/$slug")
-                    }, border = BorderStroke(1.dp, Amber)) { Text("🟡 Mercado Livre", color = Amber, fontSize = 12.sp) }
+                    }, border = BorderStroke(1.dp, StarkGold)) { Text("🟡 Mercado Livre", color = StarkGold, fontSize = 12.sp) }
                 }
 
                 Button(
                     onClick = {
                         val q = radarQuery.trim().ifBlank { "oportunidades" }
+                        activeMode = JavisMode.NEGOCIOS
+                        JavisStorage.saveMode(context, JavisMode.NEGOCIOS)
                         tabIndex = 0
-                        submitToJarvis("Jarvis, faça varredura na internet no modo ${mission.label} para: $q em $cityUf", null)
+                        submitToJarvis("Jarvis, faça varredura na internet no modo ${mission.label} para: $q em $cityUf", emptyList(), "")
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Cyan),
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("⚡ MANDAR O J.A.V.I.S. VARRER ISSO NO CHAT", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                    Text("◎ MANDAR O J.A.V.I.S. VARRER NO CHAT", color = Color.Black, fontWeight = FontWeight.ExtraBold)
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(CardDark)
-                        .border(1.dp, Green.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                        .background(PanelHud)
+                        .border(1.dp, GreenOk.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("🧮 Calculadora Rápida de Revenda", color = Green, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("🧮 Calculadora Rápida de Revenda", color = GreenOk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         JavisField(calcCompra, { calcCompra = it }, "Compra R$", isDecimal = true, modifier = Modifier.weight(1f))
                         JavisField(calcExtra, { calcExtra = it }, "Frete/Peça R$", isDecimal = true, modifier = Modifier.weight(1f))
@@ -721,7 +960,7 @@ fun JavisAppRoot(
                                 )
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = Green),
+                        colors = ButtonDefaults.buttonColors(containerColor = GreenOk),
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("CALCULAR LUCRO", color = Color.Black, fontWeight = FontWeight.Bold) }
                     if (calcText.isNotBlank()) {
@@ -739,7 +978,7 @@ fun JavisAppRoot(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Vigia automático (roda enquanto o app estiver aberto)", color = TextDim, fontSize = 12.sp)
-                JavisField(sentQuery, { sentQuery = it }, "Alvo (ex: leilão notebook RJ, suporte PC)")
+                JavisField(sentQuery, { sentQuery = it }, "Alvo (ex: leilão notebook RJ, cliente suporte)")
                 JavisField(sentMinutes, { sentMinutes = it }, "Intervalo em minutos (ex: 5)", isDecimal = true)
                 Button(
                     onClick = {
@@ -748,7 +987,7 @@ fun JavisAppRoot(
                             Toast.makeText(context, "Cole a chave Gemini e o alvo.", Toast.LENGTH_SHORT).show()
                         } else sentActive = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (sentActive) RedSoft else Green),
+                    colors = ButtonDefaults.buttonColors(containerColor = if (sentActive) ArmorRed else GreenOk),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
                     Text(
@@ -762,8 +1001,8 @@ fun JavisAppRoot(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(CardDark)
-                        .border(1.dp, BorderDark, RoundedCornerShape(12.dp))
+                        .background(PanelHud)
+                        .border(1.dp, BorderHud, RoundedCornerShape(12.dp))
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -775,100 +1014,172 @@ fun JavisAppRoot(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF132538))
+                                .background(PanelInner)
                                 .clickable { openExternal(lk.url) }
                                 .padding(8.dp)
-                        ) { Text("🔗 ${lk.title}", color = Cyan, fontSize = 12.sp, maxLines = 2) }
+                        ) { Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 12.sp, maxLines = 2) }
                     }
                 }
             }
-
-            // ================= ABA 3: COFRE =================
-            3 -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                val entradas = cofreList.filter { it.tipo == "lucro" }.sumOf { it.valor }
-                val saidas = cofreList.filter { it.tipo == "custo" }.sumOf { it.valor }
-                val saldo = entradas - saidas
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CardDark)
-                        .border(1.dp, if (saldo >= 0) Green else RedSoft, RoundedCornerShape(12.dp))
-                        .padding(14.dp)
-                ) {
-                    Text("SALDO LÍQUIDO: R$ %.2f".format(saldo), color = if (saldo >= 0) Green else RedSoft, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Entradas: R$ %.2f  |  Saídas: R$ %.2f".format(entradas, saidas), color = TextDim, fontSize = 13.sp)
-                }
-
-                JavisField(cofreDesc, { cofreDesc = it }, "Descrição (Ex: Suporte PC, Revenda)")
-                JavisField(cofreValor, { cofreValor = it }, "Valor R$ (Ex: 250.00)", isDecimal = true)
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val v = cofreValor.replace(",", ".").toDoubleOrNull() ?: 0.0
-                            if (v > 0) {
-                                val data = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
-                                val updated = listOf(CofreItem("lucro", cofreDesc.ifBlank { "Lucro" }, v, data)) + cofreList
-                                cofreList = updated
-                                JavisStorage.saveCofre(context, updated)
-                                cofreDesc = ""
-                                cofreValor = ""
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Green),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("+ LUCRO", color = Color.Black, fontWeight = FontWeight.Bold) }
-
-                    Button(
-                        onClick = {
-                            val v = cofreValor.replace(",", ".").toDoubleOrNull() ?: 0.0
-                            if (v > 0) {
-                                val data = SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date())
-                                val updated = listOf(CofreItem("custo", cofreDesc.ifBlank { "Gasto" }, v, data)) + cofreList
-                                cofreList = updated
-                                JavisStorage.saveCofre(context, updated)
-                                cofreDesc = ""
-                                cofreValor = ""
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = RedSoft),
-                        modifier = Modifier.weight(1f)
-                    ) { Text("- GASTO", color = Color.White, fontWeight = FontWeight.Bold) }
-
-                    OutlinedButton(
-                        onClick = {
-                            cofreList = emptyList()
-                            JavisStorage.saveCofre(context, emptyList())
-                        },
-                        border = BorderStroke(1.dp, BorderDark)
-                    ) { Text("Limpar", color = TextDim) }
-                }
-
-                val histText = if (cofreList.isEmpty()) "Nenhum movimento registrado ainda."
-                else cofreList.joinToString("\n") {
-                    val s = if (it.tipo == "lucro") "+" else "-"
-                    "[${it.data}] $s R$ %.2f — ${it.desc}".format(it.valor)
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(CardDark)
-                        .border(1.dp, BorderDark, RoundedCornerShape(10.dp))
-                        .padding(12.dp)
-                ) { Text(histText, color = TextMain, fontSize = 13.sp) }
-            }
         }
+    }
+
+    // ================= MODAL: CONFIGURAÇÕES DE VOZ =================
+    if (showVoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showVoiceDialog = false },
+            containerColor = PanelHud,
+            title = { Text("⚙️ Voz do J.A.V.I.S.", color = ArcCyan, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Ler respostas automaticamente", color = TextMain, fontSize = 13.sp)
+                        Switch(
+                            checked = autoVoice,
+                            onCheckedChange = {
+                                autoVoice = it
+                                JavisStorage.saveAutoVoice(context, it)
+                                if (!it) onStopSpeak()
+                            }
+                        )
+                    }
+
+                    Text("Velocidade: %.2fx".format(voiceRate), color = StarkGold, fontSize = 12.sp)
+                    Slider(
+                        value = voiceRate,
+                        onValueChange = {
+                            voiceRate = it
+                            JavisStorage.saveVoiceRate(context, it)
+                        },
+                        valueRange = 0.70f..1.45f
+                    )
+
+                    Text("Tom da voz: %.2fx".format(voicePitch), color = StarkGold, fontSize = 12.sp)
+                    Slider(
+                        value = voicePitch,
+                        onValueChange = {
+                            voicePitch = it
+                            JavisStorage.saveVoicePitch(context, it)
+                        },
+                        valueRange = 0.70f..1.30f
+                    )
+
+                    Text("Voz instalada (Português):", color = ArcCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(PanelInner)
+                            .border(1.dp, if (voiceName.isBlank()) ArcCyan else BorderHud, RoundedCornerShape(8.dp))
+                            .clickable {
+                                voiceName = ""
+                                JavisStorage.saveVoiceName(context, "")
+                            }
+                            .padding(8.dp)
+                    ) {
+                        Text("Padrão PT-BR do sistema", color = if (voiceName.isBlank()) ArcCyan else TextMain, fontSize = 12.sp)
+                    }
+                    voiceOptions.take(10).forEach { opt ->
+                        val selected = voiceName == opt.id
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(PanelInner)
+                                .border(1.dp, if (selected) ArcCyan else BorderHud, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    voiceName = opt.id
+                                    JavisStorage.saveVoiceName(context, opt.id)
+                                }
+                                .padding(8.dp)
+                        ) {
+                            Text(opt.label, color = if (selected) ArcCyan else TextMain, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onSpeak("Sistemas Mark 4 calibrados e prontos, Faixa.") },
+                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan)
+                ) { Text("🔊 Testar", color = Color.Black, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showVoiceDialog = false }) { Text("Fechar", color = TextDim) }
+            }
+        )
+    }
+
+    // ================= MODAL: MEMÓRIA FIXA DO FAIXA =================
+    if (showMemoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showMemoryDialog = false },
+            containerColor = PanelHud,
+            title = { Text("🧠 Memória Fixa (${memories.size})", color = StarkGold, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    JavisField(newMemoryText, { newMemoryText = it }, "Anotar algo importante pro J.A.V.I.S.")
+                    Button(
+                        onClick = {
+                            if (newMemoryText.isNotBlank()) {
+                                saveFact(newMemoryText, "Manual")
+                                newMemoryText = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = StarkGold),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("💾 Salvar na Memória", color = Color.Black, fontWeight = FontWeight.Bold) }
+
+                    if (memories.isEmpty()) {
+                        Text("Nenhuma memória fixa ainda. Diga \"lembra que...\" no chat ou toque em 💾 nas mensagens.", color = TextDim, fontSize = 12.sp)
+                    } else {
+                        memories.forEach { m ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(PanelInner)
+                                    .border(1.dp, BorderHud, RoundedCornerShape(8.dp))
+                                    .padding(8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("[${m.tag}] ${m.time}", color = StarkGold, fontSize = 10.sp)
+                                    Text(m.text, color = TextMain, fontSize = 12.sp)
+                                }
+                                Text("🗑️", fontSize = 15.sp, modifier = Modifier.clickable {
+                                    val updated = memories.filterNot { it.id == m.id }
+                                    memories = updated
+                                    JavisStorage.saveMemories(context, updated)
+                                })
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (memories.isNotEmpty()) {
+                    TextButton(onClick = {
+                        memories = emptyList()
+                        JavisStorage.saveMemories(context, emptyList())
+                    }) { Text("Limpar Tudo", color = ArmorRed) }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMemoryDialog = false }) { Text("Fechar", color = TextDim) }
+            }
+        )
     }
 }
 
@@ -882,7 +1193,7 @@ private fun HudChip(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF0C1724))
+            .background(Color(0xFF0A1624))
             .border(1.dp, borderColor, RoundedCornerShape(8.dp))
             .clickable { onClick() }
             .padding(horizontal = 9.dp, vertical = 6.dp)
@@ -908,8 +1219,8 @@ private fun JavisField(
         visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (isDecimal) KeyboardType.Decimal else KeyboardType.Text),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Cyan,
-            unfocusedBorderColor = BorderDark,
+            focusedBorderColor = ArcCyan,
+            unfocusedBorderColor = BorderHud,
             focusedTextColor = TextMain,
             unfocusedTextColor = TextMain
         ),
