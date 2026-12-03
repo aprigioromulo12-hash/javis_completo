@@ -29,22 +29,15 @@ data class JavisChatMsg(
     val time: String,
     val links: List<SourceLink> = emptyList(),
     val mediaLabel: String = "",
-    val modeTag: String = ""
+    val modelTag: String = ""
 )
 
 data class MemoryFact(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
-    val tag: String = "Geral",
+    val tag: String = "Fixo",
     val time: String = ""
 )
-
-enum class JavisMode(val id: String, val label: String, val subtitle: String) {
-    NEGOCIOS("negocios", "💼 Negócios", "Negociador • Vendedor • Buscador"),
-    ESTUDIO("estudio", "🎬 Estúdio", "TikTok • Vídeos • Livros & Cortes"),
-    ESTUDOS("estudos", "📚 Estudos", "Wikipedia • Google Books • OpenAlex"),
-    COMANDO("comando", "🎯 Comando", "Protocolo Mark IV • Estratégia")
-}
 
 enum class RadarMission(val label: String, val hint: String) {
     SUPORTE("🛠️ Suporte TI", "Ex: notebook, celular, impressora, rede"),
@@ -71,16 +64,6 @@ object JavisStorage {
     fun saveCity(ctx: Context, city: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("cidade_uf", city.trim()).commit()
-    }
-
-    fun getMode(ctx: Context): JavisMode {
-        val id = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("active_mode", "negocios")
-        return JavisMode.entries.firstOrNull { it.id == id } ?: JavisMode.NEGOCIOS
-    }
-
-    fun saveMode(ctx: Context, mode: JavisMode) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("active_mode", mode.id).commit()
     }
 
     fun getAutoVoice(ctx: Context): Boolean =
@@ -141,7 +124,7 @@ object JavisStorage {
                     time = o.optString("time", ""),
                     links = links,
                     mediaLabel = label,
-                    modeTag = o.optString("modeTag", "")
+                    modelTag = o.optString("modelTag", o.optString("modeTag", ""))
                 )
             }
         }.getOrElse { emptyList() }
@@ -162,7 +145,7 @@ object JavisStorage {
                     .put("time", msg.time)
                     .put("links", lkArr)
                     .put("mediaLabel", msg.mediaLabel)
-                    .put("modeTag", msg.modeTag)
+                    .put("modelTag", msg.modelTag)
             )
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
@@ -181,7 +164,7 @@ object JavisStorage {
                 else MemoryFact(
                     id = o.optString("id", UUID.randomUUID().toString()),
                     text = txt,
-                    tag = o.optString("tag", "Geral"),
+                    tag = o.optString("tag", "Fixo"),
                     time = o.optString("time", "")
                 )
             }
@@ -227,20 +210,14 @@ object JavisBrain {
         return if (found.length >= 6) found.take(260) else null
     }
 
-    private fun systemInstruction(city: String, mode: JavisMode): String {
+    private fun systemInstruction(city: String): String {
         val reg = city.ifBlank { "Rio de Janeiro, RJ" }
-        val foco = when (mode) {
-            JavisMode.NEGOCIOS -> "Foco atual: negócios, compra barata, venda rápida, margem real (Pix/OLX vs ML 12%/17%), negociação e anúncios prontos."
-            JavisMode.ESTUDIO -> "Foco atual: conteúdo e vídeo (ganchos imediatos, retenção, roteiro pronto, legenda SEO e ideias digitais prontas)."
-            JavisMode.ESTUDOS -> "Foco atual: estudo claro e objetivo usando apenas as fontes reais verificadas nos dados abaixo."
-            JavisMode.COMANDO -> "Foco atual: leitura estratégica direta — cenário real, melhor brecha e ação imediata."
-        }
-        return "Você é J.A.V.I.S., o guia pessoal privado e de confiança do Faixa (região: $reg).\n" +
-            "Estilo: raciocínio limpo, rápido, inteligente, leal e bem-humorado na medida certa (1% Stark, 99% prática direta no Brasil), sem asteriscos (**).\n" +
-            "Regra de ouro: entregue sempre o caminho mais curto, atalho inteligente, bônus ou vantagem real logo de cara — nunca mande o Faixa ficar dando voltas ou pulando de app em app à toa.\n" +
-            "Se o assunto atual mudar completamente em relação ao anterior, responda só ao assunto atual com mente fresca.\n" +
-            "Segurança: nunca peça ou automatize senhas bancárias, Pix, cartões ou 2FA; nunca invente preços, fatos ou links.\n" +
-            foco
+        return "Você é J.A.V.I.S. (Mark V), o guia pessoal privado e de confiança do Faixa (região: $reg).\n" +
+            "Estilo: raciocínio limpo, ágil, inteligente e calmo com leve humor estilo Tony Stark adaptado ao Brasil, sem asteriscos (**).\n" +
+            "Regra principal: entregue sempre o caminho mais curto, atalho prático, bônus ou vantagem real logo de cara — nunca mande o Faixa ficar dando voltas ou pulando de app em app sem entrega concreta.\n" +
+            "Se o Faixa mudar de assunto em relação ao histórico, ignore o assunto anterior e foque 100% no pedido atual.\n" +
+            "Se receber foto, vídeo, link ou situação pessoal, analise com clareza, discrição e utilidade imediata.\n" +
+            "Blindagem: nunca peça nem automatize senhas bancárias, Pix, cartões ou 2FA; nunca invente preços, links ou fontes reais."
     }
 
     suspend fun chatWithJarvis(
@@ -249,31 +226,31 @@ object JavisBrain {
         userText: String,
         history: List<JavisChatMsg>,
         memories: List<MemoryFact> = emptyList(),
-        mode: JavisMode = JavisMode.NEGOCIOS,
+        forceWeb: Boolean = false,
         imageFramesBase64: List<String> = emptyList()
     ): Result<SearchResult> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) {
-            return@withContext Result.failure(IllegalArgumentException("Toque em '🔑 Chave' lá em cima e cole sua chave do Gemini para ligar o J.A.V.I.S."))
+            return@withContext Result.failure(IllegalArgumentException("Toque em '🔑' lá em cima e cole sua chave Gemini para ativar o núcleo."))
         }
 
         val cleanUser = userText.trim().ifBlank {
             if (imageFramesBase64.size > 1) {
-                "Analise estes quadros de vídeo no modo ${mode.label}: o que aparece, pontos fortes, falhas, gancho/valor e próximo passo."
+                "Analise estes quadros de vídeo com foco prático: o que aparece, pontos fortes, o que melhorar e qual vantagem ou resultado tirar disso."
             } else {
-                "Analise esta imagem no modo ${mode.label}: o que é, detalhes técnicos/comerciais, valor realista e como aproveitar melhor."
+                "Analise esta imagem com olhar técnico e estratégico: o que é, detalhes importantes, valor realista e melhor forma de aproveitar."
             }
         }
 
         val urlMatch = Regex("https?://\\S+").find(cleanUser)?.value
         val fetchedPage = if (!urlMatch.isNullOrBlank()) fetchUrlText(urlMatch) else ""
 
-        val wantsKnowledge = mode == JavisMode.ESTUDOS || Regex(
+        val wantsKnowledge = forceWeb || Regex(
             "fonte|artigo|livro|wikipedia|cient[ií]f|refer[eê]ncia|pesquisa acad",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(cleanUser)
 
-        val wantsRadar = urlMatch != null || Regex(
+        val wantsRadar = forceWeb || urlMatch != null || Regex(
             "leil[aã]o|pre[cç]o|quanto custa|quanto vale|revenda|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|b[oô]nus|promo|desconto|hoje|not[ií]cia|trend|viral",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(cleanUser)
@@ -290,7 +267,7 @@ object JavisBrain {
 
         val liveHits = mutableListOf<WebHit>()
         if (wantsRadar) {
-            val queries = inferChatQueries(cleanUser, city, mode)
+            val queries = inferChatQueries(cleanUser, city)
             for (q in queries) {
                 liveHits.addAll(fetchBingRss(q))
                 if (liveHits.size < 6) liveHits.addAll(fetchGoogleNewsRss(q))
@@ -298,14 +275,12 @@ object JavisBrain {
             }
         }
 
-        val uniqueKnowledge = knowledgeHits.distinctBy { it.url }.take(7)
-        val uniqueWeb = liveHits.distinctBy { it.url }.take(7)
+        val uniqueKnowledge = knowledgeHits.distinctBy { it.url }.take(6)
+        val uniqueWeb = liveHits.distinctBy { it.url }.take(6)
         val combinedLinks = (uniqueKnowledge + uniqueWeb).distinctBy { it.url }
             .map { SourceLink(title = it.title, url = it.url) }
 
-        val memoryBlock = memories.take(35).joinToString("\n") { m ->
-            "- [${m.tag}] ${m.text}"
-        }
+        val memoryBlock = memories.take(30).joinToString("\n") { m -> "- ${m.text}" }
 
         val divIdx = history.indexOfLast { it.role == "divider" }
         val topicHistory = if (divIdx >= 0) history.drop(divIdx + 1) else history
@@ -314,37 +289,36 @@ object JavisBrain {
             .takeLast(6)
             .joinToString("\n") { m ->
                 val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
-                "$who: ${m.text.take(380)}"
+                "$who: ${m.text.take(360)}"
             }
 
         val fullPrompt = buildString {
             if (memoryBlock.isNotBlank()) {
-                append("[MEMÓRIA FIXA DO FAIXA - NUNCA ESQUEÇA ISSO]:\n").append(memoryBlock).append("\n\n")
+                append("[MEMÓRIA FIXA DO FAIXA]:\n").append(memoryBlock).append("\n\n")
             }
             if (historyBlock.isNotBlank()) {
-                append("[HISTÓRICO RECENTE DA CONVERSA]:\n").append(historyBlock).append("\n\n")
+                append("[CONVERSA ATUAL]:\n").append(historyBlock).append("\n\n")
             }
             if (imageFramesBase64.size > 1) {
-                append("[ANEXO DE VÍDEO]: Foram extraídos ${imageFramesBase64.size} quadros em ordem cronológica do vídeo escolhido pelo Faixa.\n\n")
+                append("[VÍDEO]: ${imageFramesBase64.size} quadros em ordem cronológica.\n\n")
             }
-            append("[MENSAGEM ATUAL DO FAIXA]:\n").append(cleanUser)
+            append("[PEDIDO ATUAL DO FAIXA]:\n").append(cleanUser)
             if (fetchedPage.isNotBlank()) {
-                append("\n\n[CONTEÚDO LIDO DO LINK ($urlMatch)]:\n").append(fetchedPage)
+                append("\n\n[CONTEÚDO DO LINK ($urlMatch)]:\n").append(fetchedPage)
             }
             if (uniqueKnowledge.isNotEmpty()) {
-                append("\n\n[FONTES REAIS DE CONHECIMENTO (WIKIPEDIA / GOOGLE BOOKS / OPENALEX)]:\n")
+                append("\n\n[FONTES REAIS DE CONHECIMENTO]:\n")
                 uniqueKnowledge.forEachIndexed { idx, h ->
-                    append("${idx + 1}. ${h.title}\nLink real: ${h.url}\n")
+                    append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
                     if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
                 }
             }
             if (uniqueWeb.isNotEmpty()) {
-                append("\n\n[DADOS REAIS COLETADOS AGORA DA INTERNET]:\n")
+                append("\n\n[DADOS REAIS DA INTERNET AGORA]:\n")
                 uniqueWeb.forEachIndexed { idx, h ->
                     append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
                     if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
                 }
-                append("\nUse apenas os dados e links reais acima (sem inventar valores ou URLs).")
             }
         }
 
@@ -361,7 +335,7 @@ object JavisBrain {
                 val res = callOnce(
                     apiKey = cleanKey,
                     model = model,
-                    sysInstruction = systemInstruction(city, mode),
+                    sysInstruction = systemInstruction(city),
                     prompt = fullPrompt,
                     imageFramesBase64 = imageFramesBase64,
                     tools = tools
@@ -384,14 +358,10 @@ object JavisBrain {
         Result.failure(IllegalStateException(lastError))
     }
 
-    private fun inferChatQueries(text: String, city: String, mode: JavisMode): List<String> {
+    private fun inferChatQueries(text: String, city: String): List<String> {
         val clean = text.replace(Regex("https?://\\S+"), "").trim()
         val reg = city.trim()
         return when {
-            mode == JavisMode.ESTUDIO || Regex("tiktok|trend|viral|roteiro|video", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> listOf(
-                "tendencias tiktok brasil hoje $clean",
-                "tiktok viral hooks ideias $clean"
-            )
             Regex("leil[aã]o|edital|detran|receita", RegexOption.IGNORE_CASE).containsMatchIn(clean) -> listOf(
                 "leilao barato $clean $reg receita federal OR detran OR sodre OR superbid",
                 "edital leilao $clean Brasil"
@@ -420,7 +390,7 @@ object JavisBrain {
             conn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/4.0 (https://github.com/aprigioromulo12-hash/javis_completo)")
+                setRequestProperty("User-Agent", "JavisAndroid/5.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -433,13 +403,7 @@ object JavisBrain {
                 val rawSnip = item.optString("snippet", "")
                 val snip = Html.fromHtml(rawSnip, Html.FROM_HTML_MODE_LEGACY).toString().replace(Regex("\\s+"), " ").trim()
                 if (pageId > 0 && title.isNotBlank()) {
-                    hits.add(
-                        WebHit(
-                            title = "Wikipedia ($lang): $title",
-                            url = "https://$lang.wikipedia.org/?curid=$pageId",
-                            snippet = snip
-                        )
-                    )
+                    hits.add(WebHit("Wikipedia ($lang): $title", "https://$lang.wikipedia.org/?curid=$pageId", snip))
                 }
             }
             hits
@@ -458,7 +422,7 @@ object JavisBrain {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/4.0")
+                setRequestProperty("User-Agent", "JavisAndroid/5.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -481,7 +445,7 @@ object JavisBrain {
                         if (authors.isNotBlank()) append(" — ").append(authors)
                         if (year.isNotBlank()) append(" (").append(year).append(")")
                     }
-                    hits.add(WebHit(title = label, url = rawUrl, snippet = desc))
+                    hits.add(WebHit(label, rawUrl, desc))
                 }
             }
             hits
@@ -500,7 +464,7 @@ object JavisBrain {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/4.0 (mailto:javis.faixa@example.com)")
+                setRequestProperty("User-Agent", "JavisAndroid/5.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -525,7 +489,7 @@ object JavisBrain {
                         if (firstAuthor.isNotBlank()) append(" — ").append(firstAuthor)
                         if (year > 0) append(" (").append(year).append(")")
                     }
-                    hits.add(WebHit(title = label, url = link, snippet = if (doi.isNotBlank()) "DOI: $doi" else ""))
+                    hits.add(WebHit(label, link, if (doi.isNotBlank()) "DOI: $doi" else ""))
                 }
             }
             hits
@@ -560,7 +524,7 @@ object JavisBrain {
                 val link = cleanXmlTag(block, "link")
                 val desc = cleanXmlTag(block, "description").take(220)
                 if (title.isNotBlank() && link.startsWith("http")) {
-                    hits.add(WebHit(title = title, url = link, snippet = desc))
+                    hits.add(WebHit(title, link, desc))
                 }
                 if (hits.size >= 6) break
             }
