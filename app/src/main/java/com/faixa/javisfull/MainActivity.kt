@@ -19,7 +19,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,7 +47,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -48,6 +61,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -60,16 +74,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val BgHud = Color(0xFF050A12)
-private val PanelHud = Color(0xFF0A1422)
-private val PanelInner = Color(0xFF0F1E33)
-private val BorderHud = Color(0xFF1A3A5C)
+private val BgHud = Color(0xFF040912)
+private val PanelHud = Color(0xFF091424)
+private val PanelInner = Color(0xFF0E1F36)
+private val BorderHud = Color(0xFF173A5E)
 private val ArcCyan = Color(0xFF00E5FF)
 private val StarkGold = Color(0xFFFFC107)
-private val ArmorRed = Color(0xFFE53935)
+private val ArmorRed = Color(0xFFFF4D4D)
 private val GreenOk = Color(0xFF00E676)
-private val TextMain = Color(0xFFEAF4FF)
-private val TextDim = Color(0xFF8AA6C1)
+private val TextMain = Color(0xFFEAF6FF)
+private val TextDim = Color(0xFF7FA2C4)
+
+private val CyberCardShape = CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 3.dp, bottomStart = 3.dp)
+private val CyberChipShape = CutCornerShape(topStart = 7.dp, bottomEnd = 7.dp, topEnd = 2.dp, bottomStart = 2.dp)
 
 data class VoiceOption(
     val id: String,
@@ -209,6 +226,103 @@ private suspend fun extractVideoFramesBase64(context: Context, uri: Uri): List<S
     }
 
 @Composable
+private fun ArcReactorCore(size: Dp, active: Boolean, boost: Boolean) {
+    val transition = rememberInfiniteTransition(label = "arc_core")
+    val spin by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = if (boost) 1500 else 5500, easing = LinearEasing)
+        ),
+        label = "spin"
+    )
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val padOuter = w * 0.08f
+        val padInner = w * 0.24f
+        val strokeOuter = (w * 0.07f).coerceAtLeast(2f)
+        val strokeInner = (w * 0.055f).coerceAtLeast(1.5f)
+        val mainCol = if (boost) StarkGold else ArcCyan
+        val secCol = if (active) ArcCyan.copy(alpha = 0.78f) else ArmorRed.copy(alpha = 0.75f)
+
+        rotate(degrees = spin) {
+            drawArc(
+                color = mainCol,
+                startAngle = 0f,
+                sweepAngle = 105f,
+                useCenter = false,
+                topLeft = Offset(padOuter, padOuter),
+                size = Size(w - padOuter * 2f, h - padOuter * 2f),
+                style = Stroke(width = strokeOuter)
+            )
+            drawArc(
+                color = mainCol,
+                startAngle = 180f,
+                sweepAngle = 105f,
+                useCenter = false,
+                topLeft = Offset(padOuter, padOuter),
+                size = Size(w - padOuter * 2f, h - padOuter * 2f),
+                style = Stroke(width = strokeOuter)
+            )
+        }
+
+        rotate(degrees = -spin * 1.4f) {
+            drawArc(
+                color = secCol,
+                startAngle = 45f,
+                sweepAngle = 110f,
+                useCenter = false,
+                topLeft = Offset(padInner, padInner),
+                size = Size(w - padInner * 2f, h - padInner * 2f),
+                style = Stroke(width = strokeInner)
+            )
+            drawArc(
+                color = secCol,
+                startAngle = 225f,
+                sweepAngle = 110f,
+                useCenter = false,
+                topLeft = Offset(padInner, padInner),
+                size = Size(w - padInner * 2f, h - padInner * 2f),
+                style = Stroke(width = strokeInner)
+            )
+        }
+
+        drawCircle(
+            color = if (boost) StarkGold else secCol,
+            radius = w * 0.14f,
+            center = Offset(w / 2f, h / 2f)
+        )
+    }
+}
+
+@Composable
+private fun CyberGridBackground() {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+        val step = 42.dp.toPx()
+        val lineColor = ArcCyan.copy(alpha = 0.045f)
+        var x = step
+        while (x < size.width) {
+            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+            x += step
+        }
+        var y = step
+        while (y < size.height) {
+            drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+            y += step
+        }
+        val b = 18.dp.toPx()
+        val brCol = ArcCyan.copy(alpha = 0.35f)
+        val sw = 2.dp.toPx()
+        // Canto superior esquerdo e direito
+        drawLine(brCol, Offset(8f, 8f), Offset(8f + b, 8f), sw)
+        drawLine(brCol, Offset(8f, 8f), Offset(8f, 8f + b), sw)
+        drawLine(brCol, Offset(size.width - 8f, 8f), Offset(size.width - 8f - b, 8f), sw)
+        drawLine(brCol, Offset(size.width - 8f, 8f), Offset(size.width - 8f, 8f + b), sw)
+    }
+}
+
+@Composable
 fun JavisAppRoot(
     isSpeaking: Boolean,
     voiceOptions: List<VoiceOption>,
@@ -222,15 +336,16 @@ fun JavisAppRoot(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
+    var showBoot by remember { mutableStateOf(true) }
     var tabIndex by remember { mutableStateOf(0) }
     var apiKey by remember { mutableStateOf(JavisStorage.getKey(context)) }
     var cityUf by remember { mutableStateOf(JavisStorage.getCity(context)) }
     var showConfigBox by remember { mutableStateOf(apiKey.isBlank()) }
 
-    var activeMode by remember { mutableStateOf(JavisStorage.getMode(context)) }
     var chatMessages by remember { mutableStateOf(JavisStorage.loadChat(context)) }
     var memories by remember { mutableStateOf(JavisStorage.loadMemories(context)) }
     var inputText by remember { mutableStateOf("") }
+    var forceWeb by remember { mutableStateOf(false) }
     var attachedFramesB64 by remember { mutableStateOf<List<String>>(emptyList()) }
     var attachedMediaLabel by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
@@ -256,6 +371,11 @@ fun JavisAppRoot(
     var sentLogs by remember { mutableStateOf(listOf("Sentinela em espera. Defina o alvo e ative o rastreamento.")) }
     var sentLinks by remember { mutableStateOf<List<SourceLink>>(emptyList()) }
 
+    LaunchedEffect(Unit) {
+        delay(1150)
+        showBoot = false
+    }
+
     LaunchedEffect(chatMessages.size, tabIndex) {
         if (chatMessages.isNotEmpty() && tabIndex == 0) {
             listState.animateScrollToItem(chatMessages.size - 1)
@@ -278,7 +398,7 @@ fun JavisAppRoot(
         context.startActivity(Intent.createChooser(intent, "Compartilhar com"))
     }
 
-    fun saveFact(raw: String, tag: String = activeMode.label) {
+    fun saveFact(raw: String, tag: String = "Fixo") {
         val clean = raw.trim().take(280)
         if (clean.isBlank()) return
         if (memories.any { it.text.equals(clean, ignoreCase = true) }) {
@@ -291,10 +411,16 @@ fun JavisAppRoot(
         Toast.makeText(context, "Salvo na memória fixa!", Toast.LENGTH_SHORT).show()
     }
 
-    fun submitToJarvis(rawPrompt: String, framesOverride: List<String>? = null, mediaLabelOverride: String? = null) {
+    fun submitToJarvis(
+        rawPrompt: String,
+        framesOverride: List<String>? = null,
+        mediaLabelOverride: String? = null,
+        forceWebOverride: Boolean? = null
+    ) {
         val text = rawPrompt.trim()
         val frames = framesOverride ?: attachedFramesB64
         val mLabel = mediaLabelOverride ?: attachedMediaLabel
+        val useWeb = forceWebOverride ?: forceWeb
         if ((text.isBlank() && frames.isEmpty()) || isThinking) return
         if (apiKey.isBlank()) {
             showConfigBox = true
@@ -310,7 +436,7 @@ fun JavisAppRoot(
         var currentMemories = memories
         val memCandidate = JavisBrain.extractMemoryCandidate(text)
         if (memCandidate != null && currentMemories.none { it.text.equals(memCandidate, ignoreCase = true) }) {
-            currentMemories = listOf(MemoryFact(text = memCandidate, tag = activeMode.label, time = nowTime())) + currentMemories
+            currentMemories = listOf(MemoryFact(text = memCandidate, tag = "Auto", time = nowTime())) + currentMemories
             memories = currentMemories
             JavisStorage.saveMemories(context, currentMemories)
             Toast.makeText(context, "Memória anotada automaticamente!", Toast.LENGTH_SHORT).show()
@@ -320,15 +446,13 @@ fun JavisAppRoot(
             role = "user",
             text = if (text.isBlank()) "[$mLabel enviado para análise]" else text,
             time = nowTime(),
-            mediaLabel = mLabel,
-            modeTag = activeMode.label
+            mediaLabel = mLabel
         )
         val afterUser = chatMessages + userMsg
         chatMessages = afterUser
         JavisStorage.saveChat(context, afterUser)
         isThinking = true
 
-        val modeSnapshot = activeMode
         scope.launch {
             val res = JavisBrain.chatWithJarvis(
                 apiKey = apiKey,
@@ -336,7 +460,7 @@ fun JavisAppRoot(
                 userText = text,
                 history = afterUser.dropLast(1),
                 memories = currentMemories,
-                mode = modeSnapshot,
+                forceWeb = useWeb,
                 imageFramesBase64 = frames
             )
             isThinking = false
@@ -346,7 +470,7 @@ fun JavisAppRoot(
                     text = sr.text,
                     time = nowTime(),
                     links = sr.links,
-                    modeTag = "${modeSnapshot.label} • ${sr.modelUsed}"
+                    modelTag = sr.modelUsed
                 )
                 val updated = chatMessages + replyMsg
                 chatMessages = updated
@@ -395,7 +519,7 @@ fun JavisAppRoot(
                 if (b64 != null) {
                     attachedFramesB64 = listOf(b64)
                     attachedMediaLabel = "📷 Foto pronta"
-                    Toast.makeText(context, "Foto anexada! Digite ou envie.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Foto anexada! Escreva ou envie.", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(context, "Não consegui ler essa foto.", Toast.LENGTH_SHORT).show()
                 }
@@ -407,7 +531,7 @@ fun JavisAppRoot(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            Toast.makeText(context, "Lendo quadros do vídeo...", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Extraindo quadros do vídeo...", Toast.LENGTH_SHORT).show()
             scope.launch {
                 val frames = runCatching { extractVideoFramesBase64(context, uri) }.getOrDefault(emptyList())
                 if (frames.isNotEmpty()) {
@@ -429,10 +553,10 @@ fun JavisAppRoot(
             val res = JavisBrain.chatWithJarvis(
                 apiKey = apiKey,
                 city = cityUf,
-                userText = "Varredura rápida e realista agora para: $sentQuery em $cityUf. Resuma em até 6 linhas objetivas o que há de mais vantajoso.",
+                userText = "Varredura objetiva agora para: $sentQuery em $cityUf. Resuma em até 6 linhas as melhores oportunidades reais.",
                 history = emptyList(),
                 memories = memories,
-                mode = JavisMode.NEGOCIOS
+                forceWeb = true
             )
             res.onSuccess { sr ->
                 sentLogs = (listOf("[$hora] (${sr.modelUsed})\n${sr.text}") + sentLogs).take(12)
@@ -447,609 +571,643 @@ fun JavisAppRoot(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgHud)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        // MARK IV HUD TOP BAR
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(PanelHud)
-                .border(1.dp, BorderHud)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text("◎", color = ArcCyan, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("J.A.V.I.S.", color = ArcCyan, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp, letterSpacing = 1.sp)
-                    Text("MARK IV", color = StarkGold, fontWeight = FontWeight.Bold, fontSize = 10.sp)
-                }
-                Text(
-                    text = if (apiKey.isBlank()) "SISTEMA OFFLINE • COLE A CHAVE" else "STARK HUD • ${activeMode.subtitle.uppercase()}",
-                    color = if (apiKey.isBlank()) ArmorRed else GreenOk,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (isSpeaking) {
-                    HudChip("⏹️", ArmorRed, ArmorRed) { onStopSpeak() }
-                }
-                HudChip("⚙️ Voz", if (autoVoice) ArcCyan else BorderHud, if (autoVoice) ArcCyan else TextDim) {
-                    onRefreshVoices()
-                    showVoiceDialog = true
-                }
-                HudChip("🧠 ${memories.size}", StarkGold, StarkGold) {
-                    showMemoryDialog = true
-                }
-                HudChip(
-                    label = if (showConfigBox) "▲" else "🔑",
-                    borderColor = if (apiKey.isBlank()) ArmorRed else BorderHud,
-                    textColor = if (apiKey.isBlank()) ArmorRed else TextMain
-                ) { showConfigBox = !showConfigBox }
-            }
-        }
+    Box(modifier = Modifier.fillMaxSize().background(BgHud)) {
+        CyberGridBackground()
 
-        if (showConfigBox) {
-            Column(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            // HEADER CIBERNÉTICO MARK V
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF08111D))
-                    .border(1.dp, StarkGold.copy(alpha = 0.5f))
-                    .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .background(PanelHud.copy(alpha = 0.94f))
+                    .border(1.dp, BorderHud)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    JavisField(
-                        value = apiKey,
-                        onChange = {
-                            apiKey = it
-                            JavisStorage.saveKey(context, it)
-                        },
-                        label = "Chave API Gemini",
-                        isPassword = true,
-                        modifier = Modifier.weight(1.2f)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    ArcReactorCore(
+                        size = 32.dp,
+                        active = apiKey.isNotBlank(),
+                        boost = isThinking || isSpeaking
                     )
-                    JavisField(
-                        value = cityUf,
-                        onChange = {
-                            cityUf = it
-                            JavisStorage.saveCity(context, it)
-                        },
-                        label = "Cidade / UF",
-                        modifier = Modifier.weight(0.8f)
-                    )
-                }
-                if (apiKey.isNotBlank()) {
-                    Text("Chave salva localmente! Toque em '▲' acima para recolher.", color = GreenOk, fontSize = 11.sp)
-                }
-            }
-        }
-
-        val tabs = listOf("J.A.V.I.S.", "RADAR", "SENTINELA")
-        TabRow(selectedTabIndex = tabIndex, containerColor = PanelHud, contentColor = ArcCyan) {
-            tabs.forEachIndexed { idx, title ->
-                Tab(
-                    selected = tabIndex == idx,
-                    onClick = { tabIndex = idx },
-                    text = {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("J.A.V.I.S.", color = ArcCyan, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, letterSpacing = 1.4.sp)
+                            Box(
+                                modifier = Modifier
+                                    .clip(CyberChipShape)
+                                    .background(StarkGold.copy(alpha = 0.14f))
+                                    .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text("MARK V", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                        }
                         Text(
-                            title,
-                            fontSize = 11.sp,
-                            fontWeight = if (tabIndex == idx) FontWeight.ExtraBold else FontWeight.Normal,
-                            color = if (tabIndex == idx) ArcCyan else TextDim,
-                            maxLines = 1
+                            text = when {
+                                isThinking -> "PROCESSANDO TELEMETRIA..."
+                                isSpeaking -> "TRANSMISSÃO DE VOZ ATIVA"
+                                apiKey.isBlank() -> "OFFLINE • INSIRA A CHAVE"
+                                else -> "NÚCLEO LIVRE • ${cityUf.uppercase()}"
+                            },
+                            color = when {
+                                isThinking -> StarkGold
+                                isSpeaking -> ArcCyan
+                                apiKey.isBlank() -> ArmorRed
+                                else -> GreenOk
+                            },
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isSpeaking) {
+                        HudChip("⏹️", ArmorRed, ArmorRed) { onStopSpeak() }
+                    }
+                    HudChip("⚙️", if (autoVoice) ArcCyan else BorderHud, if (autoVoice) ArcCyan else TextDim) {
+                        onRefreshVoices()
+                        showVoiceDialog = true
+                    }
+                    HudChip("🧠 ${memories.size}", StarkGold, StarkGold) {
+                        showMemoryDialog = true
+                    }
+                    HudChip(
+                        label = if (showConfigBox) "▲" else "🔑",
+                        borderColor = if (apiKey.isBlank()) ArmorRed else BorderHud,
+                        textColor = if (apiKey.isBlank()) ArmorRed else TextMain
+                    ) { showConfigBox = !showConfigBox }
+                }
             }
-        }
 
-        when (tabIndex) {
-            // ================= ABA 0: J.A.V.I.S. MARK IV HUD =================
-            0 -> Column(modifier = Modifier.fillMaxSize()) {
-                // 4 NÚCLEOS DO FAIXA
-                Row(
+            if (showConfigBox) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF07101C))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .border(1.dp, StarkGold.copy(alpha = 0.5f))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    JavisMode.entries.forEach { m ->
-                        val selected = activeMode == m
-                        HudChip(
-                            label = m.label,
-                            borderColor = if (selected) StarkGold else BorderHud,
-                            textColor = if (selected) StarkGold else TextDim
-                        ) {
-                            activeMode = m
-                            JavisStorage.saveMode(context, m)
-                        }
-                    }
-                }
-
-                // ATALHOS CONTEXTUAIS POR NÚCLEO
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF060E18))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    when (activeMode) {
-                        JavisMode.NEGOCIOS -> {
-                            HudChip("🏷️ Criar Anúncio", ArcCyan, ArcCyan) {
-                                inputText = "Jarvis, monte um anúncio campeão (título, descrição, preço âncora, piso mínimo e msg WhatsApp) para vender: "
-                            }
-                            HudChip("🤝 Fechar Cliente", GreenOk, GreenOk) {
-                                inputText = "Jarvis, o cliente mandou a seguinte proposta/objeção, me dê a melhor resposta firme pra fechar: "
-                            }
-                            HudChip("🔎 Buscar Preço/Leilão", StarkGold, StarkGold) {
-                                inputText = "Jarvis, pesquise preço real de mercado, margem segura e oportunidades em $cityUf para: "
-                            }
-                        }
-                        JavisMode.ESTUDIO -> {
-                            HudChip("🪝 Gancho 3s TikTok", StarkGold, StarkGold) {
-                                inputText = "Jarvis, crie 5 ganchos de 3 segundos que prendem atenção no TikTok para o tema: "
-                            }
-                            HudChip("📱 Tendências Hoje", ArcCyan, ArcCyan) {
-                                inputText = "Jarvis, o que está em alta no TikTok Brasil hoje para conteúdo de: "
-                            }
-                            HudChip("✂️ Roteiro & Cortes", GreenOk, GreenOk) {
-                                inputText = "Jarvis, monte roteiro curto com marcação de cortes, áudio, legenda SEO e CTA para: "
-                            }
-                        }
-                        JavisMode.ESTUDOS -> {
-                            HudChip("📖 Explicar + Fontes", ArcCyan, ArcCyan) {
-                                inputText = "Jarvis, me explique com clareza e traga fontes reais (Wikipedia, livros e artigos) sobre: "
-                            }
-                            HudChip("📚 Indicar Livros", StarkGold, StarkGold) {
-                                inputText = "Jarvis, busque livros reais e confiáveis com links verificados para estudar: "
-                            }
-                            HudChip("🔬 Artigos & Resumo", GreenOk, GreenOk) {
-                                inputText = "Jarvis, busque artigos reais e resuma os pontos principais de: "
-                            }
-                        }
-                        JavisMode.COMANDO -> {
-                            HudChip("🧭 Diagnóstico Stark", ArcCyan, ArcCyan) {
-                                inputText = "Jarvis, faça leitura fria de cenário, brecha inteligente e próximo passo hoje para: "
-                            }
-                            HudChip("⚖️ Risco x Retorno", StarkGold, StarkGold) {
-                                inputText = "Jarvis, analise riscos ocultos, margem de segurança e se vale entrar nisso: "
-                            }
-                            HudChip("🎯 Plano 7 Dias", GreenOk, GreenOk) {
-                                inputText = "Jarvis, trace um plano enxuto de 7 dias com metas reais para: "
-                            }
-                        }
-                    }
-                    HudChip("🆕 Novo Assunto", ArcCyan, ArcCyan) {
-                        onStopSpeak()
-                        val div = JavisChatMsg(
-                            role = "divider",
-                            text = "Novo assunto — foco zerado",
-                            time = nowTime()
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        JavisField(
+                            value = apiKey,
+                            onChange = {
+                                apiKey = it
+                                JavisStorage.saveKey(context, it)
+                            },
+                            label = "Chave API Gemini",
+                            isPassword = true,
+                            modifier = Modifier.weight(1.2f)
                         )
-                        val updated = chatMessages + div
-                        chatMessages = updated
-                        JavisStorage.saveChat(context, updated)
+                        JavisField(
+                            value = cityUf,
+                            onChange = {
+                                cityUf = it
+                                JavisStorage.saveCity(context, it)
+                            },
+                            label = "Cidade / UF",
+                            modifier = Modifier.weight(0.8f)
+                        )
                     }
-                    HudChip("🗑️ Limpar", BorderHud, TextDim) {
-                        onStopSpeak()
-                        chatMessages = emptyList()
-                        JavisStorage.saveChat(context, emptyList())
-                    }
-                }
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp),
-                    contentPadding = PaddingValues(vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (chatMessages.isEmpty()) {
-                        item {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(PanelHud)
-                                    .border(1.dp, ArcCyan.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("◎ INTERFACE MARK IV ONLINE", color = ArcCyan, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                Text(
-                                    "Às suas ordens, Faixa. Escolha um núcleo acima (Negócios, Estúdio, Estudos ou Comando) ou fale direto no microfone.\n\n" +
-                                        "• Foto (📷) ou Vídeo (🎬): analiso produtos para venda ou ritmo de corte para TikTok.\n" +
-                                        "• Estudos (📚): pesquisa conectada a Wikipedia, Google Books e OpenAlex com links reais.\n" +
-                                        "• Memória (🧠): diga \"lembra que...\" ou toque em 💾 em qualquer mensagem.",
-                                    color = TextMain,
-                                    fontSize = 13.sp,
-                                    lineHeight = 19.sp
-                                )
-                            }
-                        }
-                    }
-
-                    items(chatMessages, key = { it.id }) { msg ->
-                        if (msg.role == "divider") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    "--- ◎ ${msg.text.uppercase()} • ${msg.time} ---",
-                                    color = StarkGold,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            return@items
-                        }
-                        val isUser = msg.role == "user"
-                        val isSys = msg.role == "system"
-                        val borderCol = when {
-                            isUser -> StarkGold
-                            isSys -> ArmorRed
-                            else -> ArcCyan
-                        }
-                        val bgCol = when {
-                            isUser -> Color(0xFF1B1609)
-                            isSys -> Color(0xFF230F12)
-                            else -> PanelHud
-                        }
-
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(max = 340.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(bgCol)
-                                    .border(1.dp, borderCol, RoundedCornerShape(12.dp))
-                                    .padding(11.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = when {
-                                            isUser -> "FAIXA • ${msg.time}"
-                                            isSys -> "ALERTA • ${msg.time}"
-                                            else -> "J.A.V.I.S. • ${msg.time}"
-                                        },
-                                        color = borderCol,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                        if (msg.role == "jarvis") {
-                                            Text("🔊", fontSize = 13.sp, modifier = Modifier.clickable { onSpeak(msg.text) })
-                                        }
-                                        Text("📋", fontSize = 13.sp, modifier = Modifier.clickable {
-                                            clipboard.setText(AnnotatedString(msg.text))
-                                            Toast.makeText(context, "Copiado!", Toast.LENGTH_SHORT).show()
-                                        })
-                                        Text("💾", fontSize = 13.sp, modifier = Modifier.clickable {
-                                            saveFact(msg.text, msg.modeTag.ifBlank { activeMode.label })
-                                        })
-                                        Text("📤", fontSize = 13.sp, modifier = Modifier.clickable { shareText(msg.text) })
-                                    }
-                                }
-
-                                if (msg.modeTag.isNotBlank() && msg.role == "jarvis") {
-                                    Text(msg.modeTag, color = TextDim, fontSize = 10.sp)
-                                }
-                                if (msg.mediaLabel.isNotBlank()) {
-                                    Text(msg.mediaLabel, color = StarkGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-
-                                SelectionContainer {
-                                    Text(msg.text, color = TextMain, fontSize = 14.sp, lineHeight = 20.sp)
-                                }
-
-                                if (msg.links.isNotEmpty()) {
-                                    Text("🔎 Fontes Verificadas:", color = ArcCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    msg.links.take(8).forEach { lk ->
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(PanelInner)
-                                                .border(1.dp, ArcCyan.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                                                .clickable { openExternal(lk.url) }
-                                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                        ) {
-                                            Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (isThinking) {
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(PanelHud)
-                                    .border(1.dp, ArcCyan, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                CircularProgressIndicator(color = ArcCyan, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                                Text("J.A.V.I.S. processando telemetria e fontes...", color = ArcCyan, fontSize = 12.sp)
-                            }
-                        }
+                    if (apiKey.isNotBlank()) {
+                        Text("Chave salva localmente! Toque em '▲' para fechar.", color = GreenOk, fontSize = 11.sp)
                     }
                 }
+            }
 
-                if (attachedFramesB64.isNotEmpty()) {
+            // BARRA DE ABAS CIBERNÉTICA
+            val tabs = listOf("TERMINAL", "RADAR", "SENTINELA")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF060E1A))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                tabs.forEachIndexed { idx, title ->
+                    val selected = tabIndex == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CyberChipShape)
+                            .background(if (selected) ArcCyan.copy(alpha = 0.16f) else PanelHud)
+                            .border(1.dp, if (selected) ArcCyan else BorderHud, CyberChipShape)
+                            .clickable { tabIndex = idx }
+                            .padding(vertical = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            title,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            color = if (selected) ArcCyan else TextDim,
+                            letterSpacing = 0.8.sp
+                        )
+                    }
+                }
+            }
+
+            when (tabIndex) {
+                // ================= ABA 0: TERMINAL LIVRE =================
+                0 -> Column(modifier = Modifier.fillMaxSize()) {
+                    // APENAS OS ATALHOS ESSENCIAIS
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF0D2032))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("$attachedMediaLabel — pronto para envio", color = GreenOk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text("✖ Remover", color = ArmorRed, fontSize = 12.sp, modifier = Modifier.clickable {
-                            attachedFramesB64 = emptyList()
-                            attachedMediaLabel = ""
-                        })
+                        HudChip("🆕 Novo Assunto", ArcCyan, ArcCyan) {
+                            onStopSpeak()
+                            val div = JavisChatMsg(
+                                role = "divider",
+                                text = "Novo assunto — foco zerado",
+                                time = nowTime()
+                            )
+                            val updated = chatMessages + div
+                            chatMessages = updated
+                            JavisStorage.saveChat(context, updated)
+                        }
+                        HudChip(
+                            label = if (forceWeb) "🌐 Web: ON" else "🌐 Web: AUTO",
+                            borderColor = if (forceWeb) StarkGold else BorderHud,
+                            textColor = if (forceWeb) StarkGold else TextDim
+                        ) { forceWeb = !forceWeb }
+                        Spacer(modifier = Modifier.weight(1f))
+                        HudChip("🗑️ Limpar", BorderHud, TextDim) {
+                            onStopSpeak()
+                            chatMessages = emptyList()
+                            JavisStorage.saveChat(context, emptyList())
+                        }
                     }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(PanelHud)
-                        .border(1.dp, BorderHud)
-                        .padding(horizontal = 6.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    IconButton(
-                        onClick = { imageLauncher.launch(arrayOf("image/*")) },
-                        modifier = Modifier.size(34.dp)
-                    ) { Text("📷", fontSize = 18.sp) }
-
-                    IconButton(
-                        onClick = { videoLauncher.launch(arrayOf("video/*")) },
-                        modifier = Modifier.size(34.dp)
-                    ) { Text("🎬", fontSize = 18.sp) }
-
-                    IconButton(
-                        onClick = {
-                            runCatching {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o J.A.V.I.S.")
-                                }
-                                voiceLauncher.launch(intent)
-                            }.onFailure {
-                                Toast.makeText(context, "Microfone indisponível neste aparelho.", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        modifier = Modifier.size(34.dp)
-                    ) { Text("🎙️", fontSize = 18.sp) }
-
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text("Comando pro J.A.V.I.S....", color = TextDim, fontSize = 13.sp) },
-                        maxLines = 3,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = ArcCyan,
-                            unfocusedBorderColor = BorderHud,
-                            focusedTextColor = TextMain,
-                            unfocusedTextColor = TextMain
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Button(
-                        onClick = { submitToJarvis(inputText) },
-                        enabled = !isThinking && (inputText.isNotBlank() || attachedFramesB64.isNotEmpty()),
-                        colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                        shape = RoundedCornerShape(10.dp)
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("➤", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                    }
-                }
-            }
-
-            // ================= ABA 1: RADAR DIRETO + CALCULADORA =================
-            1 -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Atalhos diretos de garimpo na web + Calculadora de margem:", color = TextDim, fontSize = 12.sp)
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    RadarMission.entries.forEach { m ->
-                        val selected = mission == m
-                        HudChip(m.label, if (selected) ArcCyan else BorderHud, if (selected) ArcCyan else TextMain) {
-                            mission = m
-                        }
-                    }
-                }
-
-                JavisField(radarQuery, { radarQuery = it }, mission.hint)
-
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val qEnc = URLEncoder.encode("${radarQuery.trim()} ${cityUf.trim()}".trim(), "UTF-8")
-                    val prodEnc = URLEncoder.encode(radarQuery.trim().ifBlank { "notebook" }, "UTF-8")
-                    val slug = radarQuery.trim().ifBlank { "notebook" }.replace(" ", "-")
-
-                    OutlinedButton(onClick = {
-                        val googleQ = when (mission) {
-                            RadarMission.SUPORTE -> "preciso de tecnico OR conserto $qEnc"
-                            RadarMission.LEILAO -> "leilao barato OR receita federal OR sodre OR superbid $qEnc"
-                            else -> "$qEnc preco"
-                        }
-                        openExternal("https://www.google.com/search?q=${URLEncoder.encode(googleQ, "UTF-8")}")
-                    }, border = BorderStroke(1.dp, ArcCyan)) { Text("🌐 Google", color = ArcCyan, fontSize = 12.sp) }
-
-                    OutlinedButton(onClick = {
-                        val url = if (mission == RadarMission.SUPORTE) "https://www.olx.com.br/servicos?q=$prodEnc"
-                        else "https://www.olx.com.br/brasil?q=$prodEnc"
-                        openExternal(url)
-                    }, border = BorderStroke(1.dp, StarkGold)) { Text("🟠 OLX", color = StarkGold, fontSize = 12.sp) }
-
-                    OutlinedButton(onClick = {
-                        openExternal("https://lista.mercadolivre.com.br/$slug")
-                    }, border = BorderStroke(1.dp, StarkGold)) { Text("🟡 Mercado Livre", color = StarkGold, fontSize = 12.sp) }
-                }
-
-                Button(
-                    onClick = {
-                        val q = radarQuery.trim().ifBlank { "oportunidades" }
-                        activeMode = JavisMode.NEGOCIOS
-                        JavisStorage.saveMode(context, JavisMode.NEGOCIOS)
-                        tabIndex = 0
-                        submitToJarvis("Jarvis, faça varredura na internet no modo ${mission.label} para: $q em $cityUf", emptyList(), "")
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("◎ MANDAR O J.A.V.I.S. VARRER NO CHAT", color = Color.Black, fontWeight = FontWeight.ExtraBold)
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PanelHud)
-                        .border(1.dp, GreenOk.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("🧮 Calculadora Rápida de Revenda", color = GreenOk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        JavisField(calcCompra, { calcCompra = it }, "Compra R$", isDecimal = true, modifier = Modifier.weight(1f))
-                        JavisField(calcExtra, { calcExtra = it }, "Frete/Peça R$", isDecimal = true, modifier = Modifier.weight(1f))
-                        JavisField(calcMargem, { calcMargem = it }, "Lucro %", isDecimal = true, modifier = Modifier.weight(0.8f))
-                    }
-                    Button(
-                        onClick = {
-                            val c = calcCompra.replace(",", ".").toDoubleOrNull() ?: 0.0
-                            val e = calcExtra.replace(",", ".").toDoubleOrNull() ?: 0.0
-                            val m = calcMargem.replace(",", ".").toDoubleOrNull() ?: 25.0
-                            val total = c + e
-                            if (total <= 0) {
-                                calcText = "Informe o valor de compra ou peça."
-                            } else {
-                                val direta = total * (1.0 + m / 100.0)
-                                val lucro = direta - total
-                                val mlC = direta / 0.88
-                                val mlP = direta / 0.83
-                                calcText = "Custo total: R$ %.2f\nDireta (Pix/OLX): R$ %.2f (Lucro +R$ %.2f)\nML Clássico (12%%): R$ %.2f\nML Premium (17%%): R$ %.2f".format(
-                                    total, direta, lucro, mlC, mlP
-                                )
+                        if (chatMessages.isEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(CyberCardShape)
+                                        .background(PanelHud.copy(alpha = 0.92f))
+                                        .border(1.dp, ArcCyan.copy(alpha = 0.55f), CyberCardShape)
+                                        .padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
+                                    Text(
+                                        "TERMINAL LIVRE // MARK V",
+                                        color = ArcCyan,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        letterSpacing = 1.2.sp
+                                    )
+                                    Text(
+                                        "Comando aberto em texto, voz (🎙️), foto (📷) ou vídeo (🎬). Sem menus engessados.\n\n" +
+                                            "• Peça atalhos, análises pessoais, bônus, vendas, estudos ou links.\n" +
+                                            "• Mudou de tema? Toque em '🆕 Novo Assunto' pra zerar o foco sem apagar a tela.",
+                                        color = TextMain,
+                                        fontSize = 13.sp,
+                                        lineHeight = 19.sp
+                                    )
+                                }
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = GreenOk),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text("CALCULAR LUCRO", color = Color.Black, fontWeight = FontWeight.Bold) }
-                    if (calcText.isNotBlank()) {
-                        Text(calcText, color = TextMain, fontSize = 13.sp)
-                    }
-                }
-            }
+                        }
 
-            // ================= ABA 2: SENTINELA =================
-            2 -> Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Vigia automático (roda enquanto o app estiver aberto)", color = TextDim, fontSize = 12.sp)
-                JavisField(sentQuery, { sentQuery = it }, "Alvo (ex: leilão notebook RJ, cliente suporte)")
-                JavisField(sentMinutes, { sentMinutes = it }, "Intervalo em minutos (ex: 5)", isDecimal = true)
-                Button(
-                    onClick = {
-                        if (sentActive) sentActive = false
-                        else if (apiKey.isBlank() || sentQuery.isBlank()) {
-                            Toast.makeText(context, "Cole a chave Gemini e o alvo.", Toast.LENGTH_SHORT).show()
-                        } else sentActive = true
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = if (sentActive) ArmorRed else GreenOk),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(
-                        if (sentActive) "PARAR SENTINELA" else "ATIVAR SENTINELA",
-                        color = if (sentActive) Color.White else Color.Black,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
+                        items(chatMessages, key = { it.id }) { msg ->
+                            if (msg.role == "divider") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "--- ◎ ${msg.text.uppercase()} • ${msg.time} ---",
+                                        color = StarkGold,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                return@items
+                            }
 
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(PanelHud)
-                        .border(1.dp, BorderHud, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    SelectionContainer {
-                        Text(sentLogs.joinToString("\n\n----------------\n\n"), color = TextMain, fontSize = 13.sp)
+                            val isUser = msg.role == "user"
+                            val isSys = msg.role == "system"
+                            val borderCol = when {
+                                isUser -> StarkGold
+                                isSys -> ArmorRed
+                                else -> ArcCyan
+                            }
+                            val bgCol = when {
+                                isUser -> Color(0xFF191407)
+                                isSys -> Color(0xFF220E12)
+                                else -> PanelHud.copy(alpha = 0.94f)
+                            }
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .widthIn(max = 342.dp)
+                                        .clip(CyberCardShape)
+                                        .background(bgCol)
+                                        .border(1.dp, borderCol.copy(alpha = 0.85f), CyberCardShape)
+                                        .padding(11.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = when {
+                                                isUser -> "FAIXA • ${msg.time}"
+                                                isSys -> "ALERTA • ${msg.time}"
+                                                else -> "J.A.V.I.S. • ${msg.time}"
+                                            },
+                                            color = borderCol,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            if (msg.role == "jarvis") {
+                                                Text("🔊", fontSize = 13.sp, modifier = Modifier.clickable { onSpeak(msg.text) })
+                                            }
+                                            Text("📋", fontSize = 13.sp, modifier = Modifier.clickable {
+                                                clipboard.setText(AnnotatedString(msg.text))
+                                                Toast.makeText(context, "Copiado!", Toast.LENGTH_SHORT).show()
+                                            })
+                                            Text("💾", fontSize = 13.sp, modifier = Modifier.clickable {
+                                                saveFact(msg.text)
+                                            })
+                                            Text("📤", fontSize = 13.sp, modifier = Modifier.clickable { shareText(msg.text) })
+                                        }
+                                    }
+
+                                    if (msg.mediaLabel.isNotBlank()) {
+                                        Text(msg.mediaLabel, color = StarkGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    SelectionContainer {
+                                        Text(msg.text, color = TextMain, fontSize = 14.sp, lineHeight = 20.sp)
+                                    }
+
+                                    if (msg.links.isNotEmpty()) {
+                                        Text("🔎 Fontes Verificadas:", color = ArcCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        msg.links.take(8).forEach { lk ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(CyberChipShape)
+                                                    .background(PanelInner)
+                                                    .border(1.dp, ArcCyan.copy(alpha = 0.45f), CyberChipShape)
+                                                    .clickable { openExternal(lk.url) }
+                                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            ) {
+                                                Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isThinking) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CyberChipShape)
+                                        .background(PanelHud)
+                                        .border(1.dp, StarkGold, CyberChipShape)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    ArcReactorCore(size = 18.dp, active = true, boost = true)
+                                    Text("J.A.V.I.S. analisando...", color = StarkGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
-                    sentLinks.take(6).forEach { lk ->
-                        Box(
+
+                    if (attachedFramesB64.isNotEmpty()) {
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(PanelInner)
-                                .clickable { openExternal(lk.url) }
-                                .padding(8.dp)
-                        ) { Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 12.sp, maxLines = 2) }
+                                .background(Color(0xFF0C1E30))
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("$attachedMediaLabel — pronto", color = GreenOk, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("✖ Remover", color = ArmorRed, fontSize = 12.sp, modifier = Modifier.clickable {
+                                attachedFramesB64 = emptyList()
+                                attachedMediaLabel = ""
+                            })
+                        }
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(PanelHud.copy(alpha = 0.96f))
+                            .border(1.dp, BorderHud)
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { imageLauncher.launch(arrayOf("image/*")) },
+                            modifier = Modifier.size(34.dp)
+                        ) { Text("📷", fontSize = 18.sp) }
+
+                        IconButton(
+                            onClick = { videoLauncher.launch(arrayOf("video/*")) },
+                            modifier = Modifier.size(34.dp)
+                        ) { Text("🎬", fontSize = 18.sp) }
+
+                        IconButton(
+                            onClick = {
+                                runCatching {
+                                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                                        putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o J.A.V.I.S.")
+                                    }
+                                    voiceLauncher.launch(intent)
+                                }.onFailure {
+                                    Toast.makeText(context, "Microfone indisponível neste aparelho.", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) { Text("🎙️", fontSize = 18.sp) }
+
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = { Text("Comando livre pro J.A.V.I.S....", color = TextDim, fontSize = 13.sp) },
+                            maxLines = 3,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = ArcCyan,
+                                unfocusedBorderColor = BorderHud,
+                                focusedTextColor = TextMain,
+                                unfocusedTextColor = TextMain
+                            ),
+                            shape = CyberChipShape,
+                            modifier = Modifier.weight(1f)
+                        )
+
+                        Button(
+                            onClick = { submitToJarvis(inputText) },
+                            enabled = !isThinking && (inputText.isNotBlank() || attachedFramesB64.isNotEmpty()),
+                            colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = CyberChipShape
+                        ) {
+                            Text("➤", color = Color.Black, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                        }
+                    }
+                }
+
+                // ================= ABA 1: RADAR DIRETO + CALCULADORA =================
+                1 -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Garimpo direto na internet + Calculadora de lucro:", color = TextDim, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        RadarMission.entries.forEach { m ->
+                            val selected = mission == m
+                            HudChip(m.label, if (selected) ArcCyan else BorderHud, if (selected) ArcCyan else TextMain) {
+                                mission = m
+                            }
+                        }
+                    }
+
+                    JavisField(radarQuery, { radarQuery = it }, mission.hint)
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val qEnc = URLEncoder.encode("${radarQuery.trim()} ${cityUf.trim()}".trim(), "UTF-8")
+                        val prodEnc = URLEncoder.encode(radarQuery.trim().ifBlank { "notebook" }, "UTF-8")
+                        val slug = radarQuery.trim().ifBlank { "notebook" }.replace(" ", "-")
+
+                        OutlinedButton(onClick = {
+                            val googleQ = when (mission) {
+                                RadarMission.SUPORTE -> "preciso de tecnico OR conserto $qEnc"
+                                RadarMission.LEILAO -> "leilao barato OR receita federal OR sodre OR superbid $qEnc"
+                                else -> "$qEnc preco"
+                            }
+                            openExternal("https://www.google.com/search?q=${URLEncoder.encode(googleQ, "UTF-8")}")
+                        }, border = BorderStroke(1.dp, ArcCyan), shape = CyberChipShape) { Text("🌐 Google", color = ArcCyan, fontSize = 12.sp) }
+
+                        OutlinedButton(onClick = {
+                            val url = if (mission == RadarMission.SUPORTE) "https://www.olx.com.br/servicos?q=$prodEnc"
+                            else "https://www.olx.com.br/brasil?q=$prodEnc"
+                            openExternal(url)
+                        }, border = BorderStroke(1.dp, StarkGold), shape = CyberChipShape) { Text("🟠 OLX", color = StarkGold, fontSize = 12.sp) }
+
+                        OutlinedButton(onClick = {
+                            openExternal("https://lista.mercadolivre.com.br/$slug")
+                        }, border = BorderStroke(1.dp, StarkGold), shape = CyberChipShape) { Text("🟡 Mercado Livre", color = StarkGold, fontSize = 12.sp) }
+                    }
+
+                    Button(
+                        onClick = {
+                            val q = radarQuery.trim().ifBlank { "oportunidades" }
+                            tabIndex = 0
+                            submitToJarvis(
+                                "Varredura rápida na web (${mission.label}) para: $q em $cityUf",
+                                emptyList(),
+                                "",
+                                forceWebOverride = true
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
+                        shape = CyberChipShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("◎ VARRER ISSO NO TERMINAL", color = Color.Black, fontWeight = FontWeight.ExtraBold)
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CyberCardShape)
+                            .background(PanelHud)
+                            .border(1.dp, GreenOk.copy(alpha = 0.55f), CyberCardShape)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("🧮 Calculadora de Margem Real", color = GreenOk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            JavisField(calcCompra, { calcCompra = it }, "Compra R$", isDecimal = true, modifier = Modifier.weight(1f))
+                            JavisField(calcExtra, { calcExtra = it }, "Extra R$", isDecimal = true, modifier = Modifier.weight(1f))
+                            JavisField(calcMargem, { calcMargem = it }, "Lucro %", isDecimal = true, modifier = Modifier.weight(0.8f))
+                        }
+                        Button(
+                            onClick = {
+                                val c = calcCompra.replace(",", ".").toDoubleOrNull() ?: 0.0
+                                val e = calcExtra.replace(",", ".").toDoubleOrNull() ?: 0.0
+                                val m = calcMargem.replace(",", ".").toDoubleOrNull() ?: 25.0
+                                val total = c + e
+                                if (total <= 0) {
+                                    calcText = "Informe o valor de compra ou custo."
+                                } else {
+                                    val direta = total * (1.0 + m / 100.0)
+                                    val lucro = direta - total
+                                    val mlC = direta / 0.88
+                                    val mlP = direta / 0.83
+                                    calcText = "Custo total: R$ %.2f\nDireta (Pix/OLX): R$ %.2f (Lucro +R$ %.2f)\nML Clássico (12%%): R$ %.2f\nML Premium (17%%): R$ %.2f".format(
+                                        total, direta, lucro, mlC, mlP
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GreenOk),
+                            shape = CyberChipShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("CALCULAR LUCRO", color = Color.Black, fontWeight = FontWeight.Bold) }
+                        if (calcText.isNotBlank()) {
+                            Text(calcText, color = TextMain, fontSize = 13.sp)
+                        }
+                    }
+                }
+
+                // ================= ABA 2: SENTINELA =================
+                2 -> Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Vigia automático (roda com o app aberto)", color = TextDim, fontSize = 12.sp)
+                    JavisField(sentQuery, { sentQuery = it }, "Alvo (ex: leilão notebook RJ, promoção SSD)")
+                    JavisField(sentMinutes, { sentMinutes = it }, "Intervalo em minutos (ex: 5)", isDecimal = true)
+                    Button(
+                        onClick = {
+                            if (sentActive) sentActive = false
+                            else if (apiKey.isBlank() || sentQuery.isBlank()) {
+                                Toast.makeText(context, "Cole a chave Gemini e o alvo.", Toast.LENGTH_SHORT).show()
+                            } else sentActive = true
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = if (sentActive) ArmorRed else GreenOk),
+                        shape = CyberChipShape,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text(
+                            if (sentActive) "PARAR SENTINELA" else "ATIVAR SENTINELA",
+                            color = if (sentActive) Color.White else Color.Black,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CyberCardShape)
+                            .background(PanelHud)
+                            .border(1.dp, BorderHud, CyberCardShape)
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SelectionContainer {
+                            Text(sentLogs.joinToString("\n\n----------------\n\n"), color = TextMain, fontSize = 13.sp)
+                        }
+                        sentLinks.take(6).forEach { lk ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(CyberChipShape)
+                                    .background(PanelInner)
+                                    .clickable { openExternal(lk.url) }
+                                    .padding(8.dp)
+                            ) { Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 12.sp, maxLines = 2) }
+                        }
+                    }
+                }
+            }
+        }
+
+        // TELA DE ABERTURA CIBERNÉTICA (1.1s • TOQUE PARA PULAR)
+        AnimatedVisibility(
+            visible = showBoot,
+            exit = fadeOut(animationSpec = tween(320))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF02060D))
+                    .clickable { showBoot = false },
+                contentAlignment = Alignment.Center
+            ) {
+                CyberGridBackground()
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    ArcReactorCore(size = 112.dp, active = true, boost = true)
+                    Text(
+                        "J.A.V.I.S. // MARK V",
+                        color = ArcCyan,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 2.5.sp
+                    )
+                    Text(
+                        "INTERFACE CIBERNÉTICA ATIVA",
+                        color = StarkGold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.8.sp
+                    )
+                    Text(
+                        "Toque em qualquer ponto para abrir",
+                        color = TextDim,
+                        fontSize = 11.sp
+                    )
                 }
             }
         }
     }
 
-    // ================= MODAL: CONFIGURAÇÕES DE VOZ =================
+    // ================= MODAL: VOZ =================
     if (showVoiceDialog) {
         AlertDialog(
             onDismissRequest = { showVoiceDialog = false },
@@ -1100,9 +1258,9 @@ fun JavisAppRoot(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(CyberChipShape)
                             .background(PanelInner)
-                            .border(1.dp, if (voiceName.isBlank()) ArcCyan else BorderHud, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (voiceName.isBlank()) ArcCyan else BorderHud, CyberChipShape)
                             .clickable {
                                 voiceName = ""
                                 JavisStorage.saveVoiceName(context, "")
@@ -1116,9 +1274,9 @@ fun JavisAppRoot(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(CyberChipShape)
                                 .background(PanelInner)
-                                .border(1.dp, if (selected) ArcCyan else BorderHud, RoundedCornerShape(8.dp))
+                                .border(1.dp, if (selected) ArcCyan else BorderHud, CyberChipShape)
                                 .clickable {
                                     voiceName = opt.id
                                     JavisStorage.saveVoiceName(context, opt.id)
@@ -1132,7 +1290,7 @@ fun JavisAppRoot(
             },
             confirmButton = {
                 Button(
-                    onClick = { onSpeak("Sistemas Mark 4 calibrados e prontos, Faixa.") },
+                    onClick = { onSpeak("Sistemas Mark 5 calibrados e prontos, Faixa.") },
                     colors = ButtonDefaults.buttonColors(containerColor = ArcCyan)
                 ) { Text("🔊 Testar", color = Color.Black, fontWeight = FontWeight.Bold) }
             },
@@ -1142,7 +1300,7 @@ fun JavisAppRoot(
         )
     }
 
-    // ================= MODAL: MEMÓRIA FIXA DO FAIXA =================
+    // ================= MODAL: MEMÓRIA FIXA =================
     if (showMemoryDialog) {
         AlertDialog(
             onDismissRequest = { showMemoryDialog = false },
@@ -1153,7 +1311,7 @@ fun JavisAppRoot(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    JavisField(newMemoryText, { newMemoryText = it }, "Anotar algo importante pro J.A.V.I.S.")
+                    JavisField(newMemoryText, { newMemoryText = it }, "Guardar regra ou preferência fixa")
                     Button(
                         onClick = {
                             if (newMemoryText.isNotBlank()) {
@@ -1162,6 +1320,7 @@ fun JavisAppRoot(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = StarkGold),
+                        shape = CyberChipShape,
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("💾 Salvar na Memória", color = Color.Black, fontWeight = FontWeight.Bold) }
 
@@ -1172,9 +1331,9 @@ fun JavisAppRoot(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(CyberChipShape)
                                     .background(PanelInner)
-                                    .border(1.dp, BorderHud, RoundedCornerShape(8.dp))
+                                    .border(1.dp, BorderHud, CyberChipShape)
                                     .padding(8.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
@@ -1217,11 +1376,11 @@ private fun HudChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF0A1624))
-            .border(1.dp, borderColor, RoundedCornerShape(8.dp))
+            .clip(CyberChipShape)
+            .background(Color(0xFF0A1626))
+            .border(1.dp, borderColor, CyberChipShape)
             .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 5.dp)
     ) {
         Text(label, color = textColor, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
@@ -1249,7 +1408,7 @@ private fun JavisField(
             focusedTextColor = TextMain,
             unfocusedTextColor = TextMain
         ),
-        shape = RoundedCornerShape(10.dp),
+        shape = CyberChipShape,
         modifier = modifier
     )
 }
