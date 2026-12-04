@@ -12,11 +12,24 @@ android {
         applicationId = "com.faixa.javisfull"
         minSdk = 24
         targetSdk = 34
-        versionCode = 101
-        versionName = "10.1"
+        versionCode = 102
+        versionName = "10.2"
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("javis_debug.p12")
+            storePassword = "javis0040"
+            keyAlias = "javis"
+            keyPassword = "javis0040"
+            storeType = "PKCS12"
+        }
     }
 
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
         }
