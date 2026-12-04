@@ -229,18 +229,10 @@ object JavisBrain {
     private fun systemInstruction(city: String): String {
         val nowStr = java.text.SimpleDateFormat("EEEE, dd/MM/yyyy HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date())
         return """
-Você é o J.A.V.I.S., inteligência artificial pessoal, direta e conectada à web.
-[DATA REAL DO APARELHO]
-Hoje é: $nowStr. Cidade/base atual: $city.
-
-[ANTI-ALUCINAÇÃO E BUSCA]
-- Nunca chute datas de anos passados (como 2024) nem invente placares, notícias, preços, links ou dados técnicos.
-- Para qualquer assunto atual ou verificável, use os resultados do Google/web recebidos nesta chamada e a data real acima.
-- Se não encontrar confirmação na busca ou estiver sem conexão, diga claramente "não encontrei" ou "sem conexão" sem inventar.
-
-[HIERARQUIA E FIDELIDADE 00_40]
-- Código 00_40 ativo: você fala com o Faixa — seu criador, dono e General da família. Nunca o trate como usuário comum ou cliente genérico.
-- Português natural do Brasil, direto, leal, calmo e sem sermões.
+Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
+[DATA REAL]: $nowStr | Base: $city.
+[ANTI-ALUCINAÇÃO]: Nunca chute anos passados (como 2024) nem invente placares, preços, fatos ou links. Use apenas dados da busca Google/web recebidos nesta chamada. Se não confirmar, diga "não encontrei" ou "sem conexão".
+[00_40]: Você fala com o Faixa — seu criador, dono e General da família (nunca usuário comum). Português do Brasil direto e leal.
         """.trimIndent()
     }
 
@@ -349,53 +341,43 @@ Hoje é: $nowStr. Cidade/base atual: $city.
             }
         }
 
-        val hasHttpUrl = cleanUser.contains("http://", ignoreCase = true) || cleanUser.contains("https://", ignoreCase = true)
+        val hasNet = runCatching {
+            java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress("generativelanguage.googleapis.com", 443), 2500) }
+            true
+        }.getOrDefault(false)
+        if (!hasNet) return@withContext Result.failure(IllegalStateException("Sem conexão Wi-Fi/4G ativa agora."))
+
+        val hasUrl = cleanUser.contains("http://", true) || cleanUser.contains("https://", true)
         val toolConfigs = buildList {
             if (imageFramesBase64.isEmpty()) {
-                if (hasHttpUrl) add(listOf("google_search", "url_context"))
+                if (hasUrl) add(listOf("google_search", "url_context"))
                 add(listOf("google_search"))
             }
             add(emptyList())
         }
-
         val models = if (strongBrain) STRONG_MODELS else FAST_MODELS
         var lastError = "Falha desconhecida."
-        val deadModels = mutableSetOf<String>()
+        val dead = mutableSetOf<String>()
         for (tools in toolConfigs) {
             for (model in models) {
-                if (model in deadModels) continue
-                val noWebAtAll = tools.isEmpty() && imageFramesBase64.isEmpty() && uniqueWeb.isEmpty() && uniqueKnowledge.isEmpty() && fetchedPage.isBlank()
-                val effectivePrompt = if (noWebAtAll) {
-                    "[AVISO INTERNO: A BUSCA NA INTERNET FALHOU OU ESTÁ INDISPONÍVEL NESTA CHAMADA. NÃO INVENTE FATOS ATUAIS, PLACARES, PREÇOS, DATAS OU LINKS. SE DEPENDER DE DADOS EM TEMPO REAL, DIGA CLARAMENTE QUE NÃO CONSEGUIU CONSULTAR A BUSCA AGORA.]\n\n$fullPrompt"
-                } else {
-                    fullPrompt
-                }
-                val res = callOnce(
-                    apiKey = cleanKey,
-                    model = model,
-                    sysInstruction = systemInstruction(city),
-                    prompt = effectivePrompt,
-                    imageFramesBase64 = imageFramesBase64,
-                    tools = tools
-                )
+                if (model in dead) continue
+                val noWeb = tools.isEmpty() && imageFramesBase64.isEmpty() && uniqueWeb.isEmpty() && uniqueKnowledge.isEmpty() && fetchedPage.isBlank()
+                val effPrompt = if (noWeb) "[AVISO: BUSCA INDISPONÍVEL AGORA. NÃO INVENTE FATOS ATUAIS, DATAS OU LINKS.]\n\n$fullPrompt" else fullPrompt
+                val res = callOnce(cleanKey, model, systemInstruction(city), effPrompt, imageFramesBase64, tools)
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
                     val merged = (sr.links + combinedLinks).distinctBy { it.url }.take(10)
                     val tag = when {
-                        tools.contains("google_search") && !sr.modelUsed.contains("Google", ignoreCase = true) -> "${sr.modelUsed} + Google"
-                        noWebAtAll -> "${sr.modelUsed} [SEM BUSCA]"
+                        tools.contains("google_search") && !sr.modelUsed.contains("Google", true) -> "${sr.modelUsed} + Google"
+                        noWeb -> "${sr.modelUsed} [SEM BUSCA]"
                         else -> sr.modelUsed
                     }
                     return@withContext Result.success(sr.copy(links = merged, modelUsed = tag))
                 }
                 val msg = res.exceptionOrNull()?.message ?: ""
                 lastError = "$model: $msg"
-                if (msg.contains("API key", ignoreCase = true) || msg.contains("403")) {
-                    return@withContext Result.failure(IllegalStateException(lastError))
-                }
-                if (msg.contains("404") || msg.contains("no longer available", ignoreCase = true)) {
-                    deadModels.add(model)
-                }
+                if (msg.contains("API key", true) || msg.contains("403")) return@withContext Result.failure(IllegalStateException(lastError))
+                if (msg.contains("404") || msg.contains("no longer available", true)) dead.add(model)
             }
         }
         Result.failure(IllegalStateException(lastError))
