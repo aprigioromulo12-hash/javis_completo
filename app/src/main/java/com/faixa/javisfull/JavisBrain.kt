@@ -350,7 +350,6 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         val hasUrl = cleanUser.contains("http://", true) || cleanUser.contains("https://", true)
         val toolConfigs = buildList {
             if (imageFramesBase64.isEmpty()) {
-                if (hasUrl) add(listOf("google_search", "url_context"))
                 add(listOf("google_search"))
             }
             add(emptyList())
