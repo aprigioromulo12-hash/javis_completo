@@ -593,7 +593,7 @@ fun JavisAppRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK VI
+            // HEADER CIBERNÉTICO MARK VIIII
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -623,7 +623,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK VI", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK VIIII", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -799,7 +799,7 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK VI",
+                                        "TERMINAL LIVRE // MARK VIIII",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -1205,7 +1205,7 @@ fun JavisAppRoot(
                 ) {
                     ArcReactorCore(size = 112.dp, active = true, boost = true)
                     Text(
-                        "J.A.V.I.S. // MARK VI",
+                        "J.A.V.I.S. // MARK VIIII",
                         color = ArcCyan,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -1311,7 +1311,7 @@ fun JavisAppRoot(
             },
             confirmButton = {
                 Button(
-                    onClick = { onSpeak("Sistemas Mark 6 calibrados e prontos, Faixa.") },
+                    onClick = { onSpeak("Sistemas Mark 7 calibrados e prontos, Faixa.") },
                     colors = ButtonDefaults.buttonColors(containerColor = ArcCyan)
                 ) { Text("🔊 Testar", color = Color.Black, fontWeight = FontWeight.Bold) }
             },

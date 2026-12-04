@@ -227,7 +227,7 @@ object JavisBrain {
     private fun systemInstruction(city: String): String {
         val reg = city.ifBlank { "Rio de Janeiro, RJ" }
         return "Você é J.A.V.I.S., assistente pessoal do Faixa ($reg). " +
-            "Responda em português do Brasil de forma livre, natural, inteligente e direta sobre qualquer pedido, sem asteriscos (**)."
+            "Responda livremente em português do Brasil de forma clara, inteligente e direta, sem asteriscos (**)."
     }
 
     suspend fun chatWithJarvis(
@@ -247,7 +247,7 @@ object JavisBrain {
 
         val cleanUser = userText.trim().ifBlank {
             if (imageFramesBase64.size > 1) {
-                "Analise estes quadros de vídeo e me diga tudo que vê de importante."
+                "Analise estes quadros de vídeo e me diga tudo que vê."
             } else {
                 "Analise esta imagem e me ajude com ela."
             }
@@ -297,10 +297,10 @@ object JavisBrain {
         val topicHistory = if (divIdx >= 0) history.drop(divIdx + 1) else history
         val historyBlock = topicHistory
             .filter { it.role == "user" || it.role == "jarvis" }
-            .takeLast(12)
+            .takeLast(10)
             .joinToString("\n") { m ->
                 val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
-                "$who: ${m.text.take(650)}"
+                "$who: ${m.text.take(600)}"
             }
 
         val fullPrompt = buildString {
@@ -377,11 +377,15 @@ object JavisBrain {
         existing: List<MemoryFact>
     ): String? = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.replace(Regex("\\s+"), "")
-        if (cleanKey.isBlank() || userText.trim().length < 15) return@withContext null
+        if (cleanKey.isBlank() || userText.trim().length < 22) return@withContext null
+        val personalHint = Regex(
+            "\\b(meu|minha|meus|moro|trabalho|projeto|meta|quero|prefiro|vendo|compro|estudo|uso|tenho)\\b",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(userText)
+        if (!personalHint) return@withContext null
 
-        val existingTxt = existing.take(25).joinToString("\n") { "- ${it.text}" }.ifBlank { "(vazia)" }
-        val prompt = "Analise a mensagem do Faixa abaixo. Se houver algum fato pessoal duradouro, meta, projeto, preferência ou decisão importante que ainda NÃO esteja na memória fixa, responda APENAS com 1 frase curta e objetiva (máx 140 caracteres) para guardar. Caso contrário, responda exatamente: NADA\n\n" +
-            "Memória atual:\n$existingTxt\n\nFaixa disse: ${userText.take(400)}\nResposta resumida: ${replyText.take(250)}"
+        val existingTxt = existing.take(20).joinToString("\n") { "- ${it.text}" }.ifBlank { "(vazia)" }
+        val prompt = "Se houver algum fato pessoal duradouro, meta ou preferência nova do Faixa que ainda NÃO esteja na lista abaixo, responda APENAS com 1 frase curta (máx 130 caracteres). Se não houver nada novo permanente, responda exatamente: NADA\n\nLista:\n$existingTxt\n\nFaixa: ${userText.take(350)}"
 
         val res = callOnce(
             apiKey = cleanKey,
@@ -393,7 +397,7 @@ object JavisBrain {
         )
         val out = res.getOrNull()?.text?.trim()?.replace("\n", " ") ?: return@withContext null
         if (out.equals("NADA", ignoreCase = true) || out.startsWith("NADA", ignoreCase = true)) return@withContext null
-        if (out.length !in 10..180) return@withContext null
+        if (out.length !in 10..160) return@withContext null
         if (existing.any { it.text.equals(out, ignoreCase = true) }) return@withContext null
         out
     }
@@ -430,7 +434,7 @@ object JavisBrain {
             conn = (URL(searchUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/6.0")
+                setRequestProperty("User-Agent", "JavisAndroid/7.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -462,7 +466,7 @@ object JavisBrain {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/6.0")
+                setRequestProperty("User-Agent", "JavisAndroid/7.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
@@ -504,7 +508,7 @@ object JavisBrain {
             conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 8000
-                setRequestProperty("User-Agent", "JavisAndroid/6.0")
+                setRequestProperty("User-Agent", "JavisAndroid/7.0")
             }
             if (conn.responseCode !in 200..299) return emptyList()
             val root = JSONObject(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
