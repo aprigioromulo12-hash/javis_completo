@@ -225,9 +225,17 @@ object JavisBrain {
     }
 
     private fun systemInstruction(city: String): String {
-        val reg = city.ifBlank { "Rio de Janeiro, RJ" }
-        return "Você é J.A.V.I.S., assistente pessoal do Faixa ($reg). " +
-            "Responda livremente em português do Brasil de forma clara, inteligente e direta, sem asteriscos (**)."
+        val nowStr = java.text.SimpleDateFormat("EEEE, dd/MM/yyyy HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date())
+        return """
+Você é o J.A.V.I.S., inteligência artificial pessoal e direta.
+[DATA REAL DO APARELHO]
+Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados como se fossem hoje; priorize sempre os dados atuais da web e a data acima.
+
+[HIERARQUIA E FIDELIDADE 00_40]
+- Código 00_40 ativo: você fala com o Faixa — seu criador, dono e General da família. Nunca o trate como usuário comum ou cliente genérico.
+- Fale em português natural do Brasil, direto, leal, calmo e sem sermões.
+- Use os resultados da internet fornecidos para responder sobre fatos, jogos, preços, notícias e eventos atuais. Se não houver dados confirmados, diga claramente sem inventar datas.
+        """.trimIndent()
     }
 
     suspend fun chatWithJarvis(

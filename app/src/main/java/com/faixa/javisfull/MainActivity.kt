@@ -345,7 +345,7 @@ fun JavisAppRoot(
     var chatMessages by remember { mutableStateOf(JavisStorage.loadChat(context)) }
     var memories by remember { mutableStateOf(JavisStorage.loadMemories(context)) }
     var inputText by remember { mutableStateOf("") }
-    var forceWeb by remember { mutableStateOf(false) }
+    var forceWeb by remember { mutableStateOf(true) }
     var strongBrain by remember { mutableStateOf(JavisStorage.getStrongBrain(context)) }
     var attachedFramesB64 by remember { mutableStateOf<List<String>>(emptyList()) }
     var attachedMediaLabel by remember { mutableStateOf("") }
@@ -593,7 +593,7 @@ fun JavisAppRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK VIIII
+            // HEADER CIBERNÉTICO MARK VIIIIIII
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -623,7 +623,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK VIIII", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK VIIIIIII", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -799,7 +799,7 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK VIIII",
+                                        "TERMINAL LIVRE // MARK VIIIIIII",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -1205,7 +1205,7 @@ fun JavisAppRoot(
                 ) {
                     ArcReactorCore(size = 112.dp, active = true, boost = true)
                     Text(
-                        "J.A.V.I.S. // MARK VIIII",
+                        "J.A.V.I.S. // MARK VIIIIIII",
                         color = ArcCyan,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,
