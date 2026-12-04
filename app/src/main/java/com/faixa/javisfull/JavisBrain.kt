@@ -234,8 +234,8 @@ Você é o J.A.V.I.S., inteligência artificial pessoal, direta e conectada à w
 Hoje é: $nowStr. Cidade/base atual: $city.
 
 [ANTI-ALUCINAÇÃO E BUSCA]
-- Nunca chute datas de anos passados (como 2024) nem invente placares, notícias, preços ou links.
-- Para qualquer assunto atual, consulte e priorize os resultados da busca do Google/web recebidos nesta chamada e a data real acima.
+- Nunca chute datas de anos passados (como 2024) nem invente placares, notícias, preços, links ou dados técnicos.
+- Para qualquer assunto atual ou verificável, use os resultados do Google/web recebidos nesta chamada e a data real acima.
 - Se não encontrar confirmação na busca ou estiver sem conexão, diga claramente "não encontrei" ou "sem conexão" sem inventar.
 
 [HIERARQUIA E FIDELIDADE 00_40]
@@ -349,9 +349,10 @@ Hoje é: $nowStr. Cidade/base atual: $city.
             }
         }
 
+        val hasHttpUrl = cleanUser.contains("http://", ignoreCase = true) || cleanUser.contains("https://", ignoreCase = true)
         val toolConfigs = buildList {
             if (imageFramesBase64.isEmpty()) {
-                add(listOf("google_search", "url_context"))
+                if (hasHttpUrl) add(listOf("google_search", "url_context"))
                 add(listOf("google_search"))
             }
             add(emptyList())
@@ -363,21 +364,27 @@ Hoje é: $nowStr. Cidade/base atual: $city.
         for (tools in toolConfigs) {
             for (model in models) {
                 if (model in deadModels) continue
+                val noWebAtAll = tools.isEmpty() && imageFramesBase64.isEmpty() && uniqueWeb.isEmpty() && uniqueKnowledge.isEmpty() && fetchedPage.isBlank()
+                val effectivePrompt = if (noWebAtAll) {
+                    "[AVISO INTERNO: A BUSCA NA INTERNET FALHOU OU ESTÁ INDISPONÍVEL NESTA CHAMADA. NÃO INVENTE FATOS ATUAIS, PLACARES, PREÇOS, DATAS OU LINKS. SE DEPENDER DE DADOS EM TEMPO REAL, DIGA CLARAMENTE QUE NÃO CONSEGUIU CONSULTAR A BUSCA AGORA.]\n\n$fullPrompt"
+                } else {
+                    fullPrompt
+                }
                 val res = callOnce(
                     apiKey = cleanKey,
                     model = model,
                     sysInstruction = systemInstruction(city),
-                    prompt = fullPrompt,
+                    prompt = effectivePrompt,
                     imageFramesBase64 = imageFramesBase64,
                     tools = tools
                 )
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
                     val merged = (sr.links + combinedLinks).distinctBy { it.url }.take(10)
-                    val tag = if (tools.contains("google_search") && !sr.modelUsed.contains("Google", ignoreCase = true)) {
-                        "${sr.modelUsed} + Google"
-                    } else {
-                        sr.modelUsed
+                    val tag = when {
+                        tools.contains("google_search") && !sr.modelUsed.contains("Google", ignoreCase = true) -> "${sr.modelUsed} + Google"
+                        noWebAtAll -> "${sr.modelUsed} [SEM BUSCA]"
+                        else -> sr.modelUsed
                     }
                     return@withContext Result.success(sr.copy(links = merged, modelUsed = tag))
                 }
@@ -686,6 +693,9 @@ Hoje é: $nowStr. Cidade/base atual: $city.
                     JSONObject().put("role", "user").put("parts", userParts)
                 )
             )
+            put("generationConfig", JSONObject().apply {
+                put("temperature", 0.25)
+            })
             if (tools.isNotEmpty()) {
                 val arr = JSONArray()
                 tools.forEach { t -> arr.put(JSONObject().put(t, JSONObject())) }
