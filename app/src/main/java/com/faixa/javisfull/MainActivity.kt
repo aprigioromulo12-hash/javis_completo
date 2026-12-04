@@ -1433,3 +1433,10 @@ private fun JavisField(
         modifier = modifier
     )
 }
+
+
+enum class JavisMaskHudState(val colorHex: Long, val topBar: String, val bottomBar: String) {
+    RED_IDLE(0xFFFF2A4B, "MASK // STANDBY", "CORE // RED"),
+    BLUE_CODE(0xFF00C8FF, "MASK // CODE LOCK", "CORE // BLUE"),
+    YELLOW_TYPING(0xFFFFC800, "MASK // TYPING", "CORE // YELLOW")
+}
