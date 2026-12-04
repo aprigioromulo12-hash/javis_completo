@@ -593,7 +593,7 @@ fun JavisAppRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK VIIIIIII
+            // HEADER CIBERNÉTICO MARK IXIIII
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -623,7 +623,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK VIIIIIII", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK IXIIII", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -799,7 +799,7 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK VIIIIIII",
+                                        "TERMINAL LIVRE // MARK IXIIII",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -1205,7 +1205,7 @@ fun JavisAppRoot(
                 ) {
                     ArcReactorCore(size = 112.dp, active = true, boost = true)
                     Text(
-                        "J.A.V.I.S. // MARK VIIIIIII",
+                        "J.A.V.I.S. // MARK IXIIII",
                         color = ArcCyan,
                         fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold,

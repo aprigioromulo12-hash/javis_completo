@@ -203,14 +203,16 @@ private data class WebHit(
 
 object JavisBrain {
     private val FAST_MODELS = listOf(
-        "gemini-3.1-flash-lite-preview",
-        "gemini-3.5-flash-lite",
-        "gemini-3.1-flash-lite"
+        "gemini-2.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-3.1-flash-lite-preview"
     )
 
     private val STRONG_MODELS = listOf(
         "gemini-2.5-flash",
         "gemini-2.5-pro",
+        "gemini-2.5-flash-lite",
         "gemini-3.1-flash-lite-preview"
     )
 
@@ -227,14 +229,18 @@ object JavisBrain {
     private fun systemInstruction(city: String): String {
         val nowStr = java.text.SimpleDateFormat("EEEE, dd/MM/yyyy HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date())
         return """
-Você é o J.A.V.I.S., inteligência artificial pessoal e direta.
+Você é o J.A.V.I.S., inteligência artificial pessoal, direta e conectada à web.
 [DATA REAL DO APARELHO]
-Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados como se fossem hoje; priorize sempre os dados atuais da web e a data acima.
+Hoje é: $nowStr. Cidade/base atual: $city.
+
+[ANTI-ALUCINAÇÃO E BUSCA]
+- Nunca chute datas de anos passados (como 2024) nem invente placares, notícias, preços ou links.
+- Para qualquer assunto atual, consulte e priorize os resultados da busca do Google/web recebidos nesta chamada e a data real acima.
+- Se não encontrar confirmação na busca ou estiver sem conexão, diga claramente "não encontrei" ou "sem conexão" sem inventar.
 
 [HIERARQUIA E FIDELIDADE 00_40]
 - Código 00_40 ativo: você fala com o Faixa — seu criador, dono e General da família. Nunca o trate como usuário comum ou cliente genérico.
-- Fale em português natural do Brasil, direto, leal, calmo e sem sermões.
-- Use os resultados da internet fornecidos para responder sobre fatos, jogos, preços, notícias e eventos atuais. Se não houver dados confirmados, diga claramente sem inventar datas.
+- Português natural do Brasil, direto, leal, calmo e sem sermões.
         """.trimIndent()
     }
 
@@ -321,6 +327,8 @@ Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados com
             if (imageFramesBase64.size > 1) {
                 append("[VÍDEO]: ${imageFramesBase64.size} quadros em ordem cronológica.\n\n")
             }
+            val nowTag = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm (EEEE)", java.util.Locale("pt", "BR")).format(java.util.Date())
+            append("[DATA REAL DE HOJE: $nowTag]\n")
             append(cleanUser)
             if (fetchedPage.isNotBlank()) {
                 append("\n\n[CONTEÚDO DO LINK ($urlMatch)]:\n").append(fetchedPage)
@@ -343,6 +351,7 @@ Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados com
 
         val toolConfigs = buildList {
             if (imageFramesBase64.isEmpty()) {
+                add(listOf("google_search", "url_context"))
                 add(listOf("google_search"))
             }
             add(emptyList())
@@ -350,8 +359,10 @@ Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados com
 
         val models = if (strongBrain) STRONG_MODELS else FAST_MODELS
         var lastError = "Falha desconhecida."
-        for (model in models) {
-            for (tools in toolConfigs) {
+        val deadModels = mutableSetOf<String>()
+        for (tools in toolConfigs) {
+            for (model in models) {
+                if (model in deadModels) continue
                 val res = callOnce(
                     apiKey = cleanKey,
                     model = model,
@@ -363,7 +374,12 @@ Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados com
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
                     val merged = (sr.links + combinedLinks).distinctBy { it.url }.take(10)
-                    return@withContext Result.success(sr.copy(links = merged))
+                    val tag = if (tools.contains("google_search") && !sr.modelUsed.contains("Google", ignoreCase = true)) {
+                        "${sr.modelUsed} + Google"
+                    } else {
+                        sr.modelUsed
+                    }
+                    return@withContext Result.success(sr.copy(links = merged, modelUsed = tag))
                 }
                 val msg = res.exceptionOrNull()?.message ?: ""
                 lastError = "$model: $msg"
@@ -371,7 +387,7 @@ Hoje é: $nowStr. Cidade/base atual: $city. Nunca use datas de anos passados com
                     return@withContext Result.failure(IllegalStateException(lastError))
                 }
                 if (msg.contains("404") || msg.contains("no longer available", ignoreCase = true)) {
-                    break
+                    deadModels.add(model)
                 }
             }
         }
