@@ -1,5 +1,6 @@
 package com.faixa.javisfull
 
+import androidx.compose.ui.draw.rotate
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
