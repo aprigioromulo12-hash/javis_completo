@@ -1,5 +1,28 @@
 package com.faixa.javisfull
 
+import kotlin.math.sin
+import kotlin.math.PI
+import java.util.zip.ZipInputStream
+import java.net.Socket
+import java.net.InetSocketAddress
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Brush
+import android.provider.OpenableColumns
+import android.os.StatFs
+import android.os.Environment
+import android.os.Build
+import android.os.BatteryManager
+import android.net.NetworkCapabilities
+import android.net.ConnectivityManager
+import android.media.AudioTrack
+import android.media.AudioManager
+import android.media.AudioFormat
+import android.graphics.pdf.PdfRenderer
+import android.content.IntentFilter
+import android.app.ActivityManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -554,22 +577,18 @@ fun JavisAppRoot(
         if (uri != null) {
             scope.launch {
                 val loaded = withContext(Dispatchers.IO) {
-                    runCatching {
-                        var fname = uri.lastPathSegment?.substringAfterLast('/') ?: "arquivo"
-                        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
-                            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0 && c.moveToFirst()) fname = c.getString(idx) ?: fname
-                        }
-                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
-                        val txt = bytes.toString(Charsets.UTF_8).replace("\u0000", "").take(16000)
-                        fname to txt
-                    }.getOrNull()
+                    runCatching { loadSmartAttachment(context, uri) }.getOrNull()
                 }
-                if (loaded != null && loaded.second.isNotBlank()) {
-                    attachedFileName = loaded.first
-                    attachedFileText = loaded.second
-                    if (attachedFramesB64.isEmpty()) attachedMediaLabel = "📎 ${loaded.first}"
-                    Toast.makeText(context, "Arquivo anexado: ${loaded.first}", Toast.LENGTH_SHORT).show()
+                if (loaded != null && (loaded.text.isNotBlank() || loaded.framesB64.isNotEmpty())) {
+                    attachedFileName = loaded.name
+                    attachedFileText = loaded.text
+                    if (loaded.framesB64.isNotEmpty()) {
+                        attachedFramesB64 = loaded.framesB64
+                        attachedMediaLabel = "📎 ${loaded.name} (${loaded.framesB64.size} pág.)"
+                    } else if (attachedFramesB64.isEmpty()) {
+                        attachedMediaLabel = "📎 ${loaded.name}"
+                    }
+                    Toast.makeText(context, "Anexo pronto: ${loaded.name}", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(context, "Não consegui ler este arquivo.", Toast.LENGTH_SHORT).show()
                 }
@@ -587,7 +606,7 @@ fun JavisAppRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK 10.3
+            // HEADER CIBERNÉTICO MARK 10.4
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -617,7 +636,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK 10.3", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK 10.4", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -759,7 +778,7 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK 10.3",
+                                        "TERMINAL LIVRE // MARK 10.4",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -1217,226 +1236,483 @@ enum class JavisMaskHudState(val colorHex: Long, val topBar: String, val bottomB
 }
 
 
+private data class LoadedAttachment(
+    val name: String,
+    val text: String,
+    val framesB64: List<String> = emptyList()
+)
+
+private fun loadSmartAttachment(context: Context, uri: Uri): LoadedAttachment {
+    var fname = uri.lastPathSegment?.substringAfterLast('/') ?: "arquivo"
+    runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) fname = c.getString(0) ?: fname
+        }
+    }
+    val lower = fname.lowercase(Locale.ROOT)
+    val mime = (context.contentResolver.getType(uri) ?: "").lowercase(Locale.ROOT)
+
+    // 1. Imagem anexada via Files
+    if (mime.startsWith("image/") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp")) {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return LoadedAttachment(fname, "")
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return LoadedAttachment(fname, "")
+        val scaled = scaleBitmapForAi(bmp, 1024)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        if (scaled !== bmp) scaled.recycle()
+        bmp.recycle()
+        return LoadedAttachment(fname, "[IMAGEM ANEXADA VIA ARQUIVOS: $fname]", listOf(b64))
+    }
+
+    // 2. PDF nativo via PdfRenderer (sem jogar binario na IA)
+    if (mime == "application/pdf" || lower.endsWith(".pdf")) {
+        val frames = mutableListOf<String>()
+        var totalPages = 0
+        runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    totalPages = renderer.pageCount
+                    val maxPages = minOf(4, totalPages)
+                    for (i in 0 until maxPages) {
+                        renderer.openPage(i).use { page ->
+                            val pw = (page.width * 2).coerceIn(720, 1400)
+                            val ph = (page.height * 2).coerceIn(720, 1900)
+                            val bmp = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                            android.graphics.Canvas(bmp).drawColor(android.graphics.Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val scaled = scaleBitmapForAi(bmp, 1280)
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                            frames.add(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP))
+                            if (scaled !== bmp) scaled.recycle()
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+        }
+        if (frames.isNotEmpty()) {
+            return LoadedAttachment(
+                fname,
+                "[PDF REAL: $fname | $totalPages pagina(s) no documento, ${frames.size} enviada(s) em imagem para leitura fiel]",
+                frames
+            )
+        }
+    }
+
+    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return LoadedAttachment(fname, "")
+    val isZip = bytes.size >= 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte() && bytes[2] == 0x03.toByte() && bytes[3] == 0x04.toByte()
+
+    // 3. Word / Excel / PowerPoint (.docx, .xlsx, .pptx) -> extrai texto real do XML
+    if (isZip && (lower.endsWith(".docx") || lower.endsWith(".xlsx") || lower.endsWith(".pptx"))) {
+        val sb = StringBuilder()
+        runCatching {
+            ZipInputStream(bytes.inputStream()).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    val en = e.name.lowercase(Locale.ROOT)
+                    if (en.endsWith(".xml") && (en.contains("document") || en.contains("sharedstrings") || en.contains("slide") || en.contains("sheet"))) {
+                        val xml = zis.readBytes().toString(Charsets.UTF_8)
+                        val clean = xml
+                            .replace(Regex("</w:p>|</w:tr>|</si>|</a:p>|<w:br[^>]*/>"), "\n")
+                            .replace(Regex("<[^>]+>"), " ")
+                            .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'")
+                            .replace(Regex("[ \t]+"), " ")
+                            .replace(Regex("\n\\s*\n+"), "\n")
+                            .trim()
+                        if (clean.isNotBlank()) {
+                            sb.append(clean).append("\n")
+                        }
+                    }
+                    zis.closeEntry()
+                    e = zis.nextEntry
+                }
+            }
+        }
+        val outTxt = sb.toString().trim().take(18000)
+        if (outTxt.isNotBlank()) return LoadedAttachment(fname, "[DOCUMENTO OFFICE: $fname]\n$outTxt")
+    }
+
+    // 4. APK / ZIP / JAR -> lista entradas reais sem vazar bytes binarios
+    if (isZip || lower.endsWith(".apk") || lower.endsWith(".zip") || lower.endsWith(".jar")) {
+        val entries = mutableListOf<String>()
+        var total = 0
+        runCatching {
+            ZipInputStream(bytes.inputStream()).use { zis ->
+                var e = zis.nextEntry
+                while (e != null) {
+                    total++
+                    if (entries.size < 45) entries.add(" - ${e.name} (${e.size.coerceAtLeast(0L) / 1024L} KB)")
+                    zis.closeEntry()
+                    e = zis.nextEntry
+                }
+            }
+        }
+        val resumo = buildString {
+            append("[PACOTE BINARIO COMPACTADO: ").append(fname).append(" | ").append(bytes.size / 1024).append(" KB]\n")
+            append("AVISO: Este e um pacote binario ZIP/APK compilado (nao e codigo-fonte legivel). ")
+            append("Relate APENAS as entradas reais listadas abaixo e NUNCA invente erros de compilacao ou dados ocultos.\n")
+            append("Total de entradas: ").append(total).append("\n")
+            entries.forEach { append(it).append("\n") }
+        }.trim()
+        return LoadedAttachment(fname, resumo)
+    }
+
+    // 5. Outros binarios nao-texto
+    val sample = bytes.take(1500)
+    val ctrlCount = sample.count { b -> val v = b.toInt() and 0xFF; v < 9 || (v in 14..31) }
+    if (sample.isNotEmpty() && ctrlCount > sample.size / 8) {
+        return LoadedAttachment(fname, "[ARQUIVO BINARIO: $fname | ${bytes.size / 1024} KB] (Formato binario nao-texto; nao invente conteudo.)")
+    }
+
+    // 6. Texto / Codigo fonte legivel
+    var txt = bytes.toString(Charsets.UTF_8).replace("\u0000", "")
+    if (txt.count { it == '\uFFFD' } > (txt.length / 25).coerceAtLeast(2)) {
+        txt = String(bytes, Charsets.ISO_8859_1).replace("\u0000", "")
+    }
+    return LoadedAttachment(fname, txt.take(18000))
+}
+
+private fun playHudTone(freqStart: Double, freqEnd: Double, durationMs: Int, gain: Double = 0.14) {
+    Thread {
+        runCatching {
+            val sr = 22050
+            val count = (sr * durationMs / 1000).coerceAtLeast(100)
+            val buf = ShortArray(count)
+            var phase = 0.0
+            for (i in 0 until count) {
+                val t = i.toDouble() / count
+                val env = when {
+                    t < 0.12 -> t / 0.12
+                    t > 0.72 -> (1.0 - t) / 0.28
+                    else -> 1.0
+                }
+                val freq = freqStart + (freqEnd - freqStart) * t
+                phase += 2.0 * PI * freq / sr
+                buf[i] = (sin(phase) * env * gain * 32767.0).toInt().coerceIn(-32767, 32767).toShort()
+            }
+            @Suppress("DEPRECATION")
+            val track = AudioTrack(
+                AudioManager.STREAM_MUSIC,
+                sr,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT,
+                buf.size * 2,
+                AudioTrack.MODE_STATIC
+            )
+            track.write(buf, 0, buf.size)
+            track.play()
+            Thread.sleep((durationMs + 45).toLong())
+            runCatching { track.stop() }
+            track.release()
+        }
+    }.start()
+}
+
 @Composable
 private fun IronManHudFrame(active: Boolean, busy: Boolean) {
-    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "hudPulse")
-    val pulse by inf.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(1600),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
-    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val mainC = if (busy) StarkGold else if (active) ArcCyan else ArmorRed
-        val a = (0.35f + pulse * 0.35f)
-        val bLen = w * 0.09f
-        val pad = 12f
-        val sw = 2.4f
+        val pad = 10f
+        val arm = 30f
+        val goldA = if (busy) 0.34f else if (active) 0.18f else 0.10f
+        val cyanA = if (busy) 0.24f else 0.10f
+        val goldCol = Color(0xFFFFA826).copy(alpha = goldA)
+        val cyanCol = Color(0xFF45C4FF).copy(alpha = cyanA)
 
-        // Cantos taticos do visor
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, pad + bLen), androidx.compose.ui.geometry.Offset(pad, pad), sw)
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, pad), androidx.compose.ui.geometry.Offset(pad + bLen, pad), sw)
+        drawLine(goldCol, Offset(pad, pad), Offset(pad + arm, pad), 2.5f)
+        drawLine(goldCol, Offset(pad, pad), Offset(pad, pad + arm), 2.5f)
+        drawLine(goldCol, Offset(w - pad, pad), Offset(w - pad - arm, pad), 2.5f)
+        drawLine(goldCol, Offset(w - pad, pad), Offset(w - pad, pad + arm), 2.5f)
+        drawLine(goldCol, Offset(pad, h - pad), Offset(pad + arm, h - pad), 2.5f)
+        drawLine(goldCol, Offset(pad, h - pad), Offset(pad, h - pad - arm), 2.5f)
+        drawLine(goldCol, Offset(w - pad, h - pad), Offset(w - pad - arm, h - pad), 2.5f)
+        drawLine(goldCol, Offset(w - pad, h - pad), Offset(w - pad, h - pad - arm), 2.5f)
 
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad - bLen, pad), androidx.compose.ui.geometry.Offset(w - pad, pad), sw)
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad, pad), androidx.compose.ui.geometry.Offset(w - pad, pad + bLen), sw)
-
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, h - pad - bLen), androidx.compose.ui.geometry.Offset(pad, h - pad), sw)
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, h - pad), androidx.compose.ui.geometry.Offset(pad + bLen, h - pad), sw)
-
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad - bLen, h - pad), androidx.compose.ui.geometry.Offset(w - pad, h - pad), sw)
-        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad, h - pad - bLen), androidx.compose.ui.geometry.Offset(w - pad, h - pad), sw)
-
-        // Sobrancelha angular do capacete no topo e queixo embaixo
-        val topBevel = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * 0.16f, pad)
-            lineTo(w * 0.24f, pad + 18f)
-            lineTo(w * 0.76f, pad + 18f)
-            lineTo(w * 0.84f, pad)
-        }
-        drawPath(topBevel, StarkGold.copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
-        val botBevel = androidx.compose.ui.graphics.Path().apply {
-            moveTo(w * 0.18f, h - pad)
-            lineTo(w * 0.28f, h - pad - 16f)
-            lineTo(w * 0.72f, h - pad - 16f)
-            lineTo(w * 0.82f, h - pad)
-        }
-        drawPath(botBevel, ArmorRed.copy(alpha = 0.35f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+        drawLine(cyanCol, Offset(w * 0.24f, pad), Offset(w * 0.76f, pad), 1.3f)
+        drawLine(cyanCol, Offset(w * 0.24f, h - pad), Offset(w * 0.76f, h - pad), 1.3f)
     }
 }
 
 @Composable
 private fun IronManHelmetBoot(onSkip: () -> Unit) {
-    val anim = remember { androidx.compose.animation.core.Animatable(0f) }
-    LaunchedEffect(Unit) {
-        anim.animateTo(
-            targetValue = 1f,
-            animationSpec = androidx.compose.animation.core.tween(
-                durationMillis = 2150,
-                easing = androidx.compose.animation.core.FastOutSlowInEasing
-            )
-        )
+    val context = LocalContext.current
+    var progress by remember { mutableStateOf(0f) }
+    var visorLock by remember { mutableStateOf(0f) }
+    var leftChars by remember { mutableStateOf(0) }
+    var rightChars by remember { mutableStateOf(0) }
+    var alive by remember { mutableStateOf(true) }
+    var leftText by remember { mutableStateOf("DEV // CARREGANDO...\nSYS // LENDO HARDWARE...") }
+    var rightText by remember { mutableStateOf("CLK // SINCRONIZANDO...\nNET // TESTANDO REDE...") }
+
+    DisposableEffect(Unit) {
+        onDispose { alive = false }
     }
-    val p = anim.value
-    val lockP = (p / 0.38f).coerceIn(0f, 1f)
-    val hudP = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
-    val scanY = ((p - 0.35f) / 0.55f).coerceIn(0f, 1f)
+
+    LaunchedEffect(Unit) {
+        val snap = withContext(Dispatchers.IO) {
+            val model = "${Build.MANUFACTURER.uppercase(Locale.ROOT)} ${Build.MODEL}"
+            val osVer = "ANDROID ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"
+            val batIntent = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+            val lvl = batIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scl = batIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100) ?: 100
+            val batPct = if (lvl >= 0 && scl > 0) (lvl * 100 / scl) else 0
+            val plugged = (batIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+            val tempC = (batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0f
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            if (am != null) am.getMemoryInfo(mi)
+            val ramFree = mi.availMem / (1024L * 1024L)
+            val ramTotal = mi.totalMem / (1024L * 1024L)
+            val st = StatFs(Environment.getDataDirectory().path)
+            val diskFree = (st.availableBlocksLong * st.blockSizeLong) / (1024L * 1024L * 1024L)
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+            val netLabel = when {
+                caps == null -> "OFFLINE"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WI-FI ATIVO"
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "REDE MOVEL"
+                else -> "CONECTADO"
+            }
+            val nowStr = SimpleDateFormat("dd/MM/yy HH:mm:ss", Locale("pt", "BR")).format(Date())
+            val t0 = System.currentTimeMillis()
+            val apiOk = runCatching {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("generativelanguage.googleapis.com", 443), 900)
+                }
+                true
+            }.getOrDefault(false)
+            val pingMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val keyOk = runCatching { JavisStorage.getKey(context).isNotBlank() }.getOrDefault(false)
+            val memN = runCatching { JavisStorage.loadMemories(context).size }.getOrDefault(0)
+            val lTxt = listOf(
+                "DEV // $model",
+                "SYS // $osVer",
+                "BAT // $batPct% (${tempC}C)${if (plugged) " +CHG" else ""}",
+                "RAM // ${ramFree}MB / ${ramTotal}MB",
+                "DSK // ${diskFree}GB LIVRES"
+            ).joinToString("\n")
+            val rTxt = listOf(
+                "CLK // $nowStr",
+                "NET // $netLabel",
+                "API // ${if (apiOk) "443 OK (${pingMs}ms)" else "443 OFFLINE"}",
+                "KEY // ${if (keyOk) "GEMINI ATIVA" else "SEM CHAVE"}",
+                "MEM // 00_40 ($memN REG)",
+                "HUD // MOTOR REAL ONLINE"
+            ).joinToString("\n")
+            lTxt to rTxt
+        }
+        leftText = snap.first
+        rightText = snap.second
+
+        playHudTone(115.0, 48.0, 250, 0.22)
+        var lastTick = 0L
+        var blueChime = false
+        var goldChime = false
+        val totalMs = 4500
+        val stepMs = 40L
+        val steps = (totalMs / stepMs).toInt()
+        for (i in 0..steps) {
+            if (!alive) break
+            val p = i.toFloat() / steps.toFloat()
+            progress = p
+            visorLock = (p / 0.22f).coerceIn(0f, 1f)
+            if (p >= 0.34f && !blueChime) {
+                blueChime = true
+                playHudTone(460.0, 920.0, 170, 0.15)
+            }
+            if (p >= 0.68f && !goldChime) {
+                goldChime = true
+                playHudTone(580.0, 1180.0, 240, 0.18)
+            }
+            val lp = ((p - 0.08f) / 0.45f).coerceIn(0f, 1f)
+            val rp = ((p - 0.24f) / 0.56f).coerceIn(0f, 1f)
+            val newL = (leftText.length * lp).toInt()
+            val newR = (rightText.length * rp).toInt()
+            if (newL != leftChars || newR != rightChars) {
+                leftChars = newL
+                rightChars = newR
+                val now = System.currentTimeMillis()
+                if (now - lastTick >= 65L) {
+                    lastTick = now
+                    playHudTone(1720.0, 2120.0, 15, 0.08)
+                }
+            }
+            delay(stepMs)
+        }
+        if (alive) {
+            onSkip()
+        }
+    }
+
+    val crimson = Color(0xFFFF2A5F)
+    val violetBlue = Color(0xFF6B8CFF)
+    val starkGold = Color(0xFFFFA826)
+    val hudColor = if (progress < 0.34f) {
+        lerp(crimson, violetBlue, (progress / 0.34f).coerceIn(0f, 1f))
+    } else {
+        lerp(violetBlue, starkGold, ((progress - 0.34f) / 0.46f).coerceIn(0f, 1f))
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF02060D))
-            .clickable { onSkip() },
-        contentAlignment = Alignment.Center
+            .background(Color(0xFF030508))
+            .clickable {
+                alive = false
+                onSkip()
+            }
     ) {
-        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
-            val cx = w / 2f
-            val cy = h / 2f
-            val armorRed = Color(0xFF6B0F1A)
-            val armorDark = Color(0xFF0B111C)
+            val cx = w * 0.5f
+            val cy = h * 0.5f
 
-            // Placas superior e inferior do capacete fechando
-            val topSlide = (1f - lockP) * (h * 0.28f)
-            val topPlate = androidx.compose.ui.graphics.Path().apply {
-                moveTo(0f, -topSlide)
-                lineTo(w, -topSlide)
-                lineTo(w, h * 0.16f - topSlide)
-                lineTo(w * 0.74f, h * 0.23f - topSlide)
-                lineTo(w * 0.60f, h * 0.19f - topSlide)
-                lineTo(w * 0.40f, h * 0.19f - topSlide)
-                lineTo(w * 0.26f, h * 0.23f - topSlide)
-                lineTo(0f, h * 0.16f - topSlide)
+            val gridAlpha = 0.08f + 0.08f * visorLock
+            for (k in 1..8) {
+                val y = h * (k / 9f)
+                drawLine(hudColor.copy(alpha = gridAlpha * 0.6f), Offset(w * 0.06f, y), Offset(w * 0.94f, y), 1f)
+            }
+            for (k in 1..6) {
+                val x = w * (k / 7f)
+                drawLine(hudColor.copy(alpha = gridAlpha * 0.45f), Offset(x, h * 0.14f), Offset(x, h * 0.86f), 1f)
+            }
+
+            val plateDepth = h * 0.14f * visorLock
+            val topPath = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w, 0f)
+                lineTo(w, plateDepth * 0.72f)
+                quadraticBezierTo(cx, plateDepth * 1.25f, 0f, plateDepth * 0.72f)
                 close()
             }
-            drawPath(topPlate, armorRed.copy(alpha = 0.92f))
-            drawPath(topPlate, StarkGold.copy(alpha = 0.85f), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            drawPath(topPath, Color(0xFF0A0D14))
+            drawPath(topPath, hudColor.copy(alpha = 0.65f), style = Stroke(2.4f))
 
-            val botSlide = (1f - lockP) * (h * 0.28f)
-            val botPlate = androidx.compose.ui.graphics.Path().apply {
-                moveTo(0f, h + botSlide)
-                lineTo(w, h + botSlide)
-                lineTo(w, h * 0.84f + botSlide)
-                lineTo(w * 0.72f, h * 0.77f + botSlide)
-                lineTo(w * 0.58f, h * 0.82f + botSlide)
-                lineTo(w * 0.42f, h * 0.82f + botSlide)
-                lineTo(w * 0.28f, h * 0.77f + botSlide)
-                lineTo(0f, h * 0.84f + botSlide)
+            val botPath = Path().apply {
+                moveTo(0f, h)
+                lineTo(w, h)
+                lineTo(w, h - plateDepth * 0.72f)
+                quadraticBezierTo(cx, h - plateDepth * 1.25f, 0f, h - plateDepth * 0.72f)
                 close()
             }
-            drawPath(botPlate, armorDark.copy(alpha = 0.96f))
-            drawPath(botPlate, StarkGold.copy(alpha = 0.85f), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            drawPath(botPath, Color(0xFF0A0D14))
+            drawPath(botPath, hudColor.copy(alpha = 0.65f), style = Stroke(2.4f))
 
-            // Placas laterais encaixando
-            val sideSlide = (1f - lockP) * (w * 0.22f)
-            val leftPlate = androidx.compose.ui.graphics.Path().apply {
-                moveTo(-sideSlide, h * 0.20f)
-                lineTo(w * 0.14f - sideSlide, h * 0.30f)
-                lineTo(w * 0.10f - sideSlide, h * 0.70f)
-                lineTo(-sideSlide, h * 0.80f)
-                close()
-            }
-            drawPath(leftPlate, armorRed.copy(alpha = 0.75f))
-            drawPath(leftPlate, StarkGold.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+            val bx1 = w * 0.09f
+            val bx2 = w * 0.91f
+            val by1 = h * 0.21f
+            val by2 = h * 0.79f
+            val arm = w.coerceAtMost(h) * 0.085f * (0.4f + 0.6f * visorLock)
+            val bStroke = 4.2f
+            val bCol = hudColor.copy(alpha = 0.92f * visorLock)
+            drawLine(bCol, Offset(bx1, by1), Offset(bx1 + arm, by1), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx1, by1), Offset(bx1, by1 + arm), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx2, by1), Offset(bx2 - arm, by1), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx2, by1), Offset(bx2, by1 + arm), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx1, by2), Offset(bx1 + arm, by2), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx1, by2), Offset(bx1, by2 - arm), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx2, by2), Offset(bx2 - arm, by2), bStroke, StrokeCap.Round)
+            drawLine(bCol, Offset(bx2, by2), Offset(bx2, by2 - arm), bStroke, StrokeCap.Round)
 
-            val rightPlate = androidx.compose.ui.graphics.Path().apply {
-                moveTo(w + sideSlide, h * 0.20f)
-                lineTo(w * 0.86f + sideSlide, h * 0.30f)
-                lineTo(w * 0.90f + sideSlide, h * 0.70f)
-                lineTo(w + sideSlide, h * 0.80f)
-                close()
-            }
-            drawPath(rightPlate, armorRed.copy(alpha = 0.75f))
-            drawPath(rightPlate, StarkGold.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+            val chX = w * 0.22f
+            val chS = 16f * visorLock
+            drawLine(bCol, Offset(cx - chX + chS, cy - chS), Offset(cx - chX, cy), 3f, StrokeCap.Round)
+            drawLine(bCol, Offset(cx - chX, cy), Offset(cx - chX + chS, cy + chS), 3f, StrokeCap.Round)
+            drawLine(bCol, Offset(cx + chX - chS, cy - chS), Offset(cx + chX, cy), 3f, StrokeCap.Round)
+            drawLine(bCol, Offset(cx + chX, cy), Offset(cx + chX - chS, cy + chS), 3f, StrokeCap.Round)
 
-            // Olhos do visor acendendo ao travar
-            if (lockP > 0.55f) {
-                val eyeA = ((lockP - 0.55f) / 0.45f).coerceIn(0f, 1f) * 0.9f
-                val eyeL = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(w * 0.18f, h * 0.31f)
-                    lineTo(w * 0.41f, h * 0.335f)
-                    lineTo(w * 0.38f, h * 0.355f)
-                    lineTo(w * 0.20f, h * 0.335f)
-                    close()
-                }
-                val eyeR = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(w * 0.82f, h * 0.31f)
-                    lineTo(w * 0.59f, h * 0.335f)
-                    lineTo(w * 0.62f, h * 0.355f)
-                    lineTo(w * 0.80f, h * 0.335f)
-                    close()
-                }
-                drawPath(eyeL, ArcCyan.copy(alpha = eyeA * 0.45f))
-                drawPath(eyeR, ArcCyan.copy(alpha = eyeA * 0.45f))
-                drawPath(eyeL, Color.White.copy(alpha = eyeA * 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.8f))
-                drawPath(eyeR, Color.White.copy(alpha = eyeA * 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.8f))
-            }
-
-            // Aneis de mira HUD girando ao redor do reator
-            if (hudP > 0f) {
-                val rOuter = (w.coerceAtMost(h) * 0.34f) * (0.6f + 0.4f * hudP)
-                val rInner = rOuter * 0.76f
-                drawCircle(ArcCyan.copy(alpha = 0.16f * hudP), radius = rOuter, center = androidx.compose.ui.geometry.Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
-                rotate(degrees = hudP * 220f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
-                    for (deg in listOf(0f, 90f, 180f, 270f)) {
-                        drawArc(
-                            color = ArcCyan.copy(alpha = 0.85f * hudP),
-                            startAngle = deg,
-                            sweepAngle = 52f,
-                            useCenter = false,
-                            topLeft = androidx.compose.ui.geometry.Offset(cx - rOuter, cy - rOuter),
-                            size = androidx.compose.ui.geometry.Size(rOuter * 2f, rOuter * 2f),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(3.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                        )
-                    }
-                }
-                rotate(degrees = -hudP * 180f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
-                    for (deg in listOf(30f, 150f, 270f)) {
-                        drawArc(
-                            color = StarkGold.copy(alpha = 0.8f * hudP),
-                            startAngle = deg,
-                            sweepAngle = 68f,
-                            useCenter = false,
-                            topLeft = androidx.compose.ui.geometry.Offset(cx - rInner, cy - rInner),
-                            size = androidx.compose.ui.geometry.Size(rInner * 2f, rInner * 2f),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(2.2f)
-                        )
-                    }
-                }
-            }
-
-            // Feixe scanner horizontal varrendo o visor
-            if (scanY in 0.01f..0.98f) {
-                val y = h * (0.22f + scanY * 0.56f)
-                drawLine(ArcCyan.copy(alpha = 0.65f), androidx.compose.ui.geometry.Offset(w * 0.12f, y), androidx.compose.ui.geometry.Offset(w * 0.88f, y), 2.5f)
-            }
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(horizontal = 28.dp)
-        ) {
-            ArcReactorCore(size = 96.dp, active = p > 0.25f, boost = p > 0.35f)
-            Text(
-                "J.A.V.I.S. // MARK 10.3",
-                color = ArcCyan.copy(alpha = (hudP * 1.4f).coerceIn(0f, 1f)),
-                fontSize = 20.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.4.sp
+            val coreR = (w.coerceAtMost(h) * 0.14f).coerceAtLeast(16f)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color.White.copy(alpha = 0.95f), hudColor.copy(alpha = 0.72f), Color.Transparent),
+                    center = Offset(cx, cy),
+                    radius = coreR
+                ),
+                radius = coreR,
+                center = Offset(cx, cy)
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.Start) {
-                if (p >= 0.36f) Text("> CAPACETE SELADO... OK", color = StarkGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                if (p >= 0.50f) Text("> REDE WI-FI / 4G + BUSCA WEB... ATIVA", color = ArcCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                if (p >= 0.64f) Text("> FIDELIDADE 00_40 [FAIXA]... CONFIRMADA", color = GreenOk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                if (p >= 0.78f) Text("> VISOR HUD ONLINE — PRONTO, GENERAL.", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            val rOuter = w.coerceAtMost(h) * 0.25f * (0.65f + 0.35f * visorLock)
+            val rInner = rOuter * 0.72f
+            rotate(degrees = progress * 380f, pivot = Offset(cx, cy)) {
+                for (deg in listOf(0f, 90f, 180f, 270f)) {
+                    drawArc(
+                        color = hudColor.copy(alpha = 0.88f),
+                        startAngle = deg,
+                        sweepAngle = 54f,
+                        useCenter = false,
+                        topLeft = Offset(cx - rOuter, cy - rOuter),
+                        size = Size(rOuter * 2f, rOuter * 2f),
+                        style = Stroke(3.6f, cap = StrokeCap.Round)
+                    )
+                }
             }
-            Text("Toque na tela para entrar", color = TextDim, fontSize = 10.sp)
+            rotate(degrees = -progress * 290f, pivot = Offset(cx, cy)) {
+                for (deg in listOf(30f, 150f, 270f)) {
+                    drawArc(
+                        color = Color.White.copy(alpha = 0.75f),
+                        startAngle = deg,
+                        sweepAngle = 68f,
+                        useCenter = false,
+                        topLeft = Offset(cx - rInner, cy - rInner),
+                        size = Size(rInner * 2f, rInner * 2f),
+                        style = Stroke(2.4f, cap = StrokeCap.Round)
+                    )
+                }
+            }
+
+            val scanY = h * 0.18f + (h * 0.64f) * ((progress * 2.2f) % 1f)
+            drawLine(hudColor.copy(alpha = 0.32f), Offset(w * 0.08f, scanY), Offset(w * 0.92f, scanY), 2f)
         }
+
+        Text(
+            text = leftText.take(leftChars) + if (leftChars < leftText.length) "_" else "",
+            color = hudColor.copy(alpha = 0.92f),
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(start = 18.dp, top = 74.dp)
+        )
+
+        Text(
+            text = rightText.take(rightChars) + if (rightChars < rightText.length) "_" else "",
+            color = hudColor.copy(alpha = 0.92f),
+            fontSize = 10.sp,
+            lineHeight = 14.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 18.dp, bottom = 74.dp)
+        )
+
+        Text(
+            text = "J.A.V.I.S. // VISOR REAL ${(progress * 100).toInt()}%",
+            color = hudColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = 26.dp)
+        )
+
+        Text(
+            text = "TOQUE PARA PULAR >>",
+            color = hudColor.copy(alpha = 0.72f),
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 8.dp)
+        )
     }
 }
