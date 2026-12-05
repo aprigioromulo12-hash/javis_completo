@@ -1,4 +1,6 @@
 package com.faixa.javisfull
+import java.util.Locale
+import android.util.Base64
 
 import android.content.Context
 import android.text.Html
@@ -267,8 +269,14 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         val liveHits = mutableListOf<WebHit>()
         var ddgPages = ""
         if (wantsRadar) {
-            val rawQ = cleanUser.replace(Regex("https?://\\S+"), "").take(100).trim()
-            if (rawQ.isNotBlank()) ddgHits.addAll(fetchDuckDuckGo(rawQ))
+            val rawQ = extractSearchKeywords(cleanUser)
+            if (rawQ.length >= 2) {
+                ddgHits.addAll(fetchBingWeb(rawQ))
+                if (ddgHits.isEmpty()) {
+                    val shortQ = rawQ.split(" ").take(2).joinToString(" ")
+                    if (shortQ.isNotBlank()) ddgHits.addAll(fetchBingWeb(shortQ))
+                }
+            }
             val queries = inferChatQueries(cleanUser, city)
             for (q in queries) {
                 liveHits.addAll(fetchBingRss(q))
@@ -569,10 +577,10 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
     }
 
     private fun fetchBingRss(query: String): List<WebHit> =
-        fetchRss("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&format=rss&mkt=pt-BR")
+        fetchBingWeb(extractSearchKeywords(query).ifBlank { query }).map { WebHit(it.title, it.url, it.snippet) }
 
     private fun fetchGoogleNewsRss(query: String): List<WebHit> =
-        fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(query, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419")
+        fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(extractSearchKeywords(query).ifBlank { query }, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419")
 
     private fun fetchRss(feedUrl: String): List<WebHit> {
         var conn: HttpURLConnection? = null
@@ -590,7 +598,9 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 val block = m.groupValues[1]
                 val title = cleanXmlTag(block, "title")
                 val link = cleanXmlTag(block, "link")
-                val desc = cleanXmlTag(block, "description").take(220)
+                val pub = cleanXmlTag(block, "pubDate").take(22)
+                val rawD = cleanXmlTag(block, "description").take(200)
+                val desc = if (pub.isNotBlank()) "[$pub] $rawD" else rawD
                 if (title.isNotBlank() && link.startsWith("http")) {
                     hits.add(WebHit(title, link, desc))
                 }
@@ -653,30 +663,63 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
         .replace(Regex("\\s+"), " ").trim()
 
-    private fun fetchDuckDuckGo(query: String): List<DdgHit> = runCatching {
-        val u = URL("https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}")
+    private fun extractSearchKeywords(raw: String): String {
+        val stop = setOf(
+            "oi","ola","me","diz","diga","fala","fale","qual","quais","quem","foi","era","sao",
+            "como","onde","quando","porque","pq","por","favor","pra","para","sobre","voce",
+            "sabe","pode","buscar","busque","pesquisar","pesquise","procurar","procure","internet",
+            "google","web","hoje","agora","aqui","nao","sim","uma","uns","das","dos","que",
+            "com","em","no","na","nos","nas","do","da","de","e","o","a","os","as","um","se","ao","pelo","pela","esse","essa","isso","este","esta"
+        )
+        val clean = raw.replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s-]"), " ")
+            .trim()
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val kw = words.filter { it.lowercase(Locale.ROOT) !in stop && it.length > 1 }
+        return (if (kw.isNotEmpty()) kw else words).take(6).joinToString(" ").take(80)
+    }
+
+    private fun decodeBingUrl(rawHref: String): String {
+        val href = rawHref.replace("&amp;", "&").trim()
+        val m = Regex("[?&]u=a1([^&]+)").find(href)
+        if (m != null) {
+            val b64 = m.groupValues[1].replace('-', '+').replace('_', '/')
+            val pad = b64 + "=".repeat((4 - b64.length % 4) % 4)
+            val decoded = runCatching {
+                String(Base64.decode(pad, Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrDefault("")
+            if (decoded.startsWith("http")) return decoded
+        }
+        return href
+    }
+
+    private fun fetchBingWeb(query: String): List<DdgHit> = runCatching {
+        val u = URL("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR")
         val conn = (u.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"; connectTimeout = 8000; readTimeout = 10000
-            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36")
+            requestMethod = "GET"; connectTimeout = 7000; readTimeout = 9000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         }
         val html = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
         conn.disconnect()
         if (html.isBlank()) return@runCatching emptyList()
-        val linkRx = Regex("""<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        val snipRx = Regex("""class="result__snippet"[^>]*>(.*?)</(?:a|div)>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-        val links = linkRx.findAll(html).take(6).toList()
-        val snips = snipRx.findAll(html).take(6).toList()
-        links.mapIndexedNotNull { idx, m ->
-            var href = m.groupValues[1].replace("&amp;", "&")
-            if (href.contains("uddg=")) href = java.net.URLDecoder.decode(href.substringAfter("uddg=").substringBefore("&"), "UTF-8")
-            if (href.startsWith("//")) href = "https:$href"
-            val title = cleanHtmlLite(m.groupValues[2])
-            val snip = if (idx < snips.size) cleanHtmlLite(snips[idx].groupValues[1]) else ""
-            if (href.startsWith("http") && title.isNotBlank()) DdgHit(title, href, snip) else null
+        val hits = mutableListOf<DdgHit>()
+        val algoRx = Regex("""<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>(.*?)</li>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val linkRx = Regex("""<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val snipRx = Regex("""<p[^>]*>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        for (li in algoRx.findAll(html)) {
+            val blk = li.groupValues[1]
+            val lm = linkRx.find(blk) ?: continue
+            val realUrl = decodeBingUrl(lm.groupValues[1])
+            val title = cleanHtmlLite(lm.groupValues[2])
+            val snip = cleanHtmlLite(snipRx.find(blk)?.groupValues?.get(1).orEmpty()).take(220)
+            if (realUrl.startsWith("http") && title.isNotBlank() && !realUrl.contains("bing.com/ck/")) {
+                hits.add(DdgHit(title, realUrl, snip))
+                if (hits.size >= 6) break
+            }
         }
+        hits
     }.getOrDefault(emptyList())
-
     private fun callOnce(
         apiKey: String,
         model: String,
