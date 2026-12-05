@@ -196,19 +196,9 @@ private data class WebHit(
 )
 
 object JavisBrain {
-    private val FAST_MODELS = listOf(
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-3.1-flash-lite-preview"
-    )
+    private val FAST_MODELS = listOf("gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash")
 
-    private val STRONG_MODELS = listOf(
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.5-flash-lite",
-        "gemini-3.1-flash-lite-preview"
-    )
+    private val STRONG_MODELS = listOf("gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.5-flash", "gemini-2.5-flash")
 
     fun extractMemoryCandidate(userText: String): String? {
         val clean = userText.trim()
