@@ -1,6 +1,5 @@
 package com.faixa.javisfull
 
-import androidx.compose.ui.draw.rotate
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -1383,7 +1382,7 @@ private fun IronManHelmetBoot(onSkip: () -> Unit) {
                 val rOuter = (w.coerceAtMost(h) * 0.34f) * (0.6f + 0.4f * hudP)
                 val rInner = rOuter * 0.76f
                 drawCircle(ArcCyan.copy(alpha = 0.16f * hudP), radius = rOuter, center = androidx.compose.ui.geometry.Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
-                androidx.compose.ui.graphics.drawscope.rotate(degrees = hudP * 220f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
+                rotate(degrees = hudP * 220f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
                     for (deg in listOf(0f, 90f, 180f, 270f)) {
                         drawArc(
                             color = ArcCyan.copy(alpha = 0.85f * hudP),
@@ -1396,7 +1395,7 @@ private fun IronManHelmetBoot(onSkip: () -> Unit) {
                         )
                     }
                 }
-                androidx.compose.ui.graphics.drawscope.rotate(degrees = -hudP * 180f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
+                rotate(degrees = -hudP * 180f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
                     for (deg in listOf(30f, 150f, 270f)) {
                         drawArc(
                             color = StarkGold.copy(alpha = 0.8f * hudP),
