@@ -359,21 +359,11 @@ fun JavisAppRoot(
     var showMemoryDialog by remember { mutableStateOf(false) }
     var newMemoryText by remember { mutableStateOf("") }
 
-    var mission by remember { mutableStateOf(RadarMission.LEILAO) }
-    var radarQuery by remember { mutableStateOf("") }
-    var calcCompra by remember { mutableStateOf("") }
-    var calcExtra by remember { mutableStateOf("") }
-    var calcMargem by remember { mutableStateOf("25") }
-    var calcText by remember { mutableStateOf("") }
-
-    var sentQuery by remember { mutableStateOf("") }
-    var sentMinutes by remember { mutableStateOf("5") }
-    var sentActive by remember { mutableStateOf(false) }
-    var sentLogs by remember { mutableStateOf(listOf("Sentinela em espera. Defina o alvo e ative o rastreamento.")) }
-    var sentLinks by remember { mutableStateOf<List<SourceLink>>(emptyList()) }
+    var attachedFileName by remember { mutableStateOf("") }
+    var attachedFileText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        delay(1150)
+        delay(2500)
         showBoot = false
     }
 
@@ -558,28 +548,31 @@ fun JavisAppRoot(
         }
     }
 
-    LaunchedEffect(sentActive) {
-        if (!sentActive) return@LaunchedEffect
-        val mins = (sentMinutes.toIntOrNull() ?: 5).coerceIn(1, 60)
-        while (sentActive) {
-            val hora = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-            val res = JavisBrain.chatWithJarvis(
-                apiKey = apiKey,
-                city = cityUf,
-                userText = "Varredura objetiva agora para: $sentQuery em $cityUf. Resuma em até 6 linhas as melhores oportunidades reais.",
-                history = emptyList(),
-                memories = memories,
-                forceWeb = true
-            )
-            res.onSuccess { sr ->
-                sentLogs = (listOf("[$hora] (${sr.modelUsed})\n${sr.text}") + sentLogs).take(12)
-                if (sr.links.isNotEmpty()) sentLinks = sr.links
-            }.onFailure { err ->
-                sentLogs = (listOf("[$hora] Erro: ${err.message}") + sentLogs).take(12)
-            }
-            for (s in 0 until mins * 60) {
-                if (!sentActive) break
-                delay(1000)
+    val fileLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val loaded = withContext(Dispatchers.IO) {
+                    runCatching {
+                        var fname = uri.lastPathSegment?.substringAfterLast('/') ?: "arquivo"
+                        context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0 && c.moveToFirst()) fname = c.getString(idx) ?: fname
+                        }
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@runCatching null
+                        val txt = bytes.toString(Charsets.UTF_8).replace("\u0000", "").take(16000)
+                        fname to txt
+                    }.getOrNull()
+                }
+                if (loaded != null && loaded.second.isNotBlank()) {
+                    attachedFileName = loaded.first
+                    attachedFileText = loaded.second
+                    if (attachedFramesB64.isEmpty()) attachedMediaLabel = "📎 ${loaded.first}"
+                    Toast.makeText(context, "Arquivo anexado: ${loaded.first}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Não consegui ler este arquivo.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -587,13 +580,14 @@ fun JavisAppRoot(
     Box(modifier = Modifier.fillMaxSize().background(BgHud)) {
         CyberGridBackground()
 
+        IronManHudFrame(active = apiKey.isNotBlank(), busy = isThinking || isSpeaking)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK XIIII
+            // HEADER CIBERNÉTICO MARK 10.3
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -623,7 +617,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK XIIII", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK 10.3", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -701,41 +695,7 @@ fun JavisAppRoot(
                 }
             }
 
-            // BARRA DE ABAS CIBERNÉTICA
-            val tabs = listOf("TERMINAL", "RADAR", "SENTINELA")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF060E1A))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                tabs.forEachIndexed { idx, title ->
-                    val selected = tabIndex == idx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(CyberChipShape)
-                            .background(if (selected) ArcCyan.copy(alpha = 0.16f) else PanelHud)
-                            .border(1.dp, if (selected) ArcCyan else BorderHud, CyberChipShape)
-                            .clickable { tabIndex = idx }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            title,
-                            fontSize = 11.sp,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = if (selected) ArcCyan else TextDim,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-                }
-            }
-
-            when (tabIndex) {
-                // ================= ABA 0: TERMINAL LIVRE =================
-                0 -> Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
                     // APENAS OS ATALHOS ESSENCIAIS
                     Row(
                         modifier = Modifier
@@ -799,14 +759,14 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK XIIII",
+                                        "TERMINAL LIVRE // MARK 10.3",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
                                         letterSpacing = 1.2.sp
                                     )
                                     Text(
-                                        "Comando aberto em texto, voz (🎙️), foto (📷) ou vídeo (🎬). Sem menus engessados.\n\n" +
+                                        "Visor HUD ativo: busca real na web, arquivos (📎), foto (📷), vídeo (🎬) e voz (🎙️).\n\n" +
                                             "• Peça atalhos, análises pessoais, bônus, vendas, estudos ou links.\n" +
                                             "• Mudou de tema? Toque em '🆕 Novo Assunto' pra zerar o foco sem apagar a tela.",
                                         color = TextMain,
@@ -965,6 +925,11 @@ fun JavisAppRoot(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         IconButton(
+                            onClick = { fileLauncher.launch(arrayOf("text/*", "application/json", "application/xml", "*/*")) },
+                            modifier = Modifier.size(34.dp)
+                        ) { Text("📎", fontSize = 18.sp) }
+
+                        IconButton(
                             onClick = { imageLauncher.launch(arrayOf("image/*")) },
                             modifier = Modifier.size(34.dp)
                         ) { Text("📷", fontSize = 18.sp) }
@@ -1006,8 +971,18 @@ fun JavisAppRoot(
                         )
 
                         Button(
-                            onClick = { submitToJarvis(inputText) },
-                            enabled = !isThinking && (inputText.isNotBlank() || attachedFramesB64.isNotEmpty()),
+                            onClick = {
+                                val msgOut = if (attachedFileText.isNotBlank()) {
+                                    "[ARQUIVO ANEXADO: $attachedFileName]\n${attachedFileText.take(12000)}\n\n${inputText.ifBlank { "Analise este arquivo." }}"
+                                } else {
+                                    inputText
+                                }
+                                attachedFileName = ""
+                                attachedFileText = ""
+                                if (attachedMediaLabel.startsWith("📎")) attachedMediaLabel = ""
+                                submitToJarvis(msgOut)
+                            },
+                            enabled = !isThinking && (inputText.isNotBlank() || attachedFramesB64.isNotEmpty() || attachedFileText.isNotBlank()),
                             colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             shape = CyberChipShape
@@ -1017,214 +992,14 @@ fun JavisAppRoot(
                     }
                 }
 
-                // ================= ABA 1: RADAR DIRETO + CALCULADORA =================
-                1 -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Garimpo direto na internet + Calculadora de lucro:", color = TextDim, fontSize = 12.sp)
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        RadarMission.entries.forEach { m ->
-                            val selected = mission == m
-                            HudChip(m.label, if (selected) ArcCyan else BorderHud, if (selected) ArcCyan else TextMain) {
-                                mission = m
-                            }
-                        }
-                    }
-
-                    JavisField(radarQuery, { radarQuery = it }, mission.hint)
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val qEnc = URLEncoder.encode("${radarQuery.trim()} ${cityUf.trim()}".trim(), "UTF-8")
-                        val prodEnc = URLEncoder.encode(radarQuery.trim().ifBlank { "notebook" }, "UTF-8")
-                        val slug = radarQuery.trim().ifBlank { "notebook" }.replace(" ", "-")
-
-                        OutlinedButton(onClick = {
-                            val googleQ = when (mission) {
-                                RadarMission.SUPORTE -> "preciso de tecnico OR conserto $qEnc"
-                                RadarMission.LEILAO -> "leilao barato OR receita federal OR sodre OR superbid $qEnc"
-                                else -> "$qEnc preco"
-                            }
-                            openExternal("https://www.google.com/search?q=${URLEncoder.encode(googleQ, "UTF-8")}")
-                        }, border = BorderStroke(1.dp, ArcCyan), shape = CyberChipShape) { Text("🌐 Google", color = ArcCyan, fontSize = 12.sp) }
-
-                        OutlinedButton(onClick = {
-                            val url = if (mission == RadarMission.SUPORTE) "https://www.olx.com.br/servicos?q=$prodEnc"
-                            else "https://www.olx.com.br/brasil?q=$prodEnc"
-                            openExternal(url)
-                        }, border = BorderStroke(1.dp, StarkGold), shape = CyberChipShape) { Text("🟠 OLX", color = StarkGold, fontSize = 12.sp) }
-
-                        OutlinedButton(onClick = {
-                            openExternal("https://lista.mercadolivre.com.br/$slug")
-                        }, border = BorderStroke(1.dp, StarkGold), shape = CyberChipShape) { Text("🟡 Mercado Livre", color = StarkGold, fontSize = 12.sp) }
-                    }
-
-                    Button(
-                        onClick = {
-                            val q = radarQuery.trim().ifBlank { "oportunidades" }
-                            tabIndex = 0
-                            submitToJarvis(
-                                "Varredura rápida na web (${mission.label}) para: $q em $cityUf",
-                                emptyList(),
-                                "",
-                                forceWebOverride = true
-                            )
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ArcCyan),
-                        shape = CyberChipShape,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("◎ VARRER ISSO NO TERMINAL", color = Color.Black, fontWeight = FontWeight.ExtraBold)
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CyberCardShape)
-                            .background(PanelHud)
-                            .border(1.dp, GreenOk.copy(alpha = 0.55f), CyberCardShape)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("🧮 Calculadora de Margem Real", color = GreenOk, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            JavisField(calcCompra, { calcCompra = it }, "Compra R$", isDecimal = true, modifier = Modifier.weight(1f))
-                            JavisField(calcExtra, { calcExtra = it }, "Extra R$", isDecimal = true, modifier = Modifier.weight(1f))
-                            JavisField(calcMargem, { calcMargem = it }, "Lucro %", isDecimal = true, modifier = Modifier.weight(0.8f))
-                        }
-                        Button(
-                            onClick = {
-                                val c = calcCompra.replace(",", ".").toDoubleOrNull() ?: 0.0
-                                val e = calcExtra.replace(",", ".").toDoubleOrNull() ?: 0.0
-                                val m = calcMargem.replace(",", ".").toDoubleOrNull() ?: 25.0
-                                val total = c + e
-                                if (total <= 0) {
-                                    calcText = "Informe o valor de compra ou custo."
-                                } else {
-                                    val direta = total * (1.0 + m / 100.0)
-                                    val lucro = direta - total
-                                    val mlC = direta / 0.88
-                                    val mlP = direta / 0.83
-                                    calcText = "Custo total: R$ %.2f\nDireta (Pix/OLX): R$ %.2f (Lucro +R$ %.2f)\nML Clássico (12%%): R$ %.2f\nML Premium (17%%): R$ %.2f".format(
-                                        total, direta, lucro, mlC, mlP
-                                    )
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = GreenOk),
-                            shape = CyberChipShape,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("CALCULAR LUCRO", color = Color.Black, fontWeight = FontWeight.Bold) }
-                        if (calcText.isNotBlank()) {
-                            Text(calcText, color = TextMain, fontSize = 13.sp)
-                        }
-                    }
-                }
-
-                // ================= ABA 2: SENTINELA =================
-                2 -> Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Vigia automático (roda com o app aberto)", color = TextDim, fontSize = 12.sp)
-                    JavisField(sentQuery, { sentQuery = it }, "Alvo (ex: leilão notebook RJ, promoção SSD)")
-                    JavisField(sentMinutes, { sentMinutes = it }, "Intervalo em minutos (ex: 5)", isDecimal = true)
-                    Button(
-                        onClick = {
-                            if (sentActive) sentActive = false
-                            else if (apiKey.isBlank() || sentQuery.isBlank()) {
-                                Toast.makeText(context, "Cole a chave Gemini e o alvo.", Toast.LENGTH_SHORT).show()
-                            } else sentActive = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (sentActive) ArmorRed else GreenOk),
-                        shape = CyberChipShape,
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        Text(
-                            if (sentActive) "PARAR SENTINELA" else "ATIVAR SENTINELA",
-                            color = if (sentActive) Color.White else Color.Black,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
-
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(CyberCardShape)
-                            .background(PanelHud)
-                            .border(1.dp, BorderHud, CyberCardShape)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SelectionContainer {
-                            Text(sentLogs.joinToString("\n\n----------------\n\n"), color = TextMain, fontSize = 13.sp)
-                        }
-                        sentLinks.take(6).forEach { lk ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(CyberChipShape)
-                                    .background(PanelInner)
-                                    .clickable { openExternal(lk.url) }
-                                    .padding(8.dp)
-                            ) { Text("🔗 ${lk.title}", color = ArcCyan, fontSize = 12.sp, maxLines = 2) }
-                        }
-                    }
-                }
-            }
         }
 
         // TELA DE ABERTURA CIBERNÉTICA (1.1s • TOQUE PARA PULAR)
         AnimatedVisibility(
             visible = showBoot,
-            exit = fadeOut(animationSpec = tween(320))
+            exit = fadeOut(animationSpec = tween(380))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF02060D))
-                    .clickable { showBoot = false },
-                contentAlignment = Alignment.Center
-            ) {
-                CyberGridBackground()
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(24.dp)
-                ) {
-                    ArcReactorCore(size = 112.dp, active = true, boost = true)
-                    Text(
-                        "J.A.V.I.S. // MARK XIIII",
-                        color = ArcCyan,
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 2.5.sp
-                    )
-                    Text(
-                        "INTERFACE CIBERNÉTICA ATIVA",
-                        color = StarkGold,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.8.sp
-                    )
-                    Text(
-                        "Toque em qualquer ponto para abrir",
-                        color = TextDim,
-                        fontSize = 11.sp
-                    )
-                }
-            }
+            IronManHelmetBoot(onSkip = { showBoot = false })
         }
     }
 
@@ -1439,4 +1214,229 @@ enum class JavisMaskHudState(val colorHex: Long, val topBar: String, val bottomB
     RED_IDLE(0xFFFF2A4B, "MASK // STANDBY", "CORE // RED"),
     BLUE_CODE(0xFF00C8FF, "MASK // CODE LOCK", "CORE // BLUE"),
     YELLOW_TYPING(0xFFFFC800, "MASK // TYPING", "CORE // YELLOW")
+}
+
+
+@Composable
+private fun IronManHudFrame(active: Boolean, busy: Boolean) {
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "hudPulse")
+    val pulse by inf.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1600),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val mainC = if (busy) StarkGold else if (active) ArcCyan else ArmorRed
+        val a = (0.35f + pulse * 0.35f)
+        val bLen = w * 0.09f
+        val pad = 12f
+        val sw = 2.4f
+
+        // Cantos taticos do visor
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, pad + bLen), androidx.compose.ui.geometry.Offset(pad, pad), sw)
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, pad), androidx.compose.ui.geometry.Offset(pad + bLen, pad), sw)
+
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad - bLen, pad), androidx.compose.ui.geometry.Offset(w - pad, pad), sw)
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad, pad), androidx.compose.ui.geometry.Offset(w - pad, pad + bLen), sw)
+
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, h - pad - bLen), androidx.compose.ui.geometry.Offset(pad, h - pad), sw)
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(pad, h - pad), androidx.compose.ui.geometry.Offset(pad + bLen, h - pad), sw)
+
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad - bLen, h - pad), androidx.compose.ui.geometry.Offset(w - pad, h - pad), sw)
+        drawLine(mainC.copy(alpha = a), androidx.compose.ui.geometry.Offset(w - pad, h - pad - bLen), androidx.compose.ui.geometry.Offset(w - pad, h - pad), sw)
+
+        // Sobrancelha angular do capacete no topo e queixo embaixo
+        val topBevel = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.16f, pad)
+            lineTo(w * 0.24f, pad + 18f)
+            lineTo(w * 0.76f, pad + 18f)
+            lineTo(w * 0.84f, pad)
+        }
+        drawPath(topBevel, StarkGold.copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+        val botBevel = androidx.compose.ui.graphics.Path().apply {
+            moveTo(w * 0.18f, h - pad)
+            lineTo(w * 0.28f, h - pad - 16f)
+            lineTo(w * 0.72f, h - pad - 16f)
+            lineTo(w * 0.82f, h - pad)
+        }
+        drawPath(botBevel, ArmorRed.copy(alpha = 0.35f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.6f))
+    }
+}
+
+@Composable
+private fun IronManHelmetBoot(onSkip: () -> Unit) {
+    val anim = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) {
+        anim.animateTo(
+            targetValue = 1f,
+            animationSpec = androidx.compose.animation.core.tween(
+                durationMillis = 2150,
+                easing = androidx.compose.animation.core.FastOutSlowInEasing
+            )
+        )
+    }
+    val p = anim.value
+    val lockP = (p / 0.38f).coerceIn(0f, 1f)
+    val hudP = ((p - 0.30f) / 0.70f).coerceIn(0f, 1f)
+    val scanY = ((p - 0.35f) / 0.55f).coerceIn(0f, 1f)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF02060D))
+            .clickable { onSkip() },
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w / 2f
+            val cy = h / 2f
+            val armorRed = Color(0xFF6B0F1A)
+            val armorDark = Color(0xFF0B111C)
+
+            // Placas superior e inferior do capacete fechando
+            val topSlide = (1f - lockP) * (h * 0.28f)
+            val topPlate = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, -topSlide)
+                lineTo(w, -topSlide)
+                lineTo(w, h * 0.16f - topSlide)
+                lineTo(w * 0.74f, h * 0.23f - topSlide)
+                lineTo(w * 0.60f, h * 0.19f - topSlide)
+                lineTo(w * 0.40f, h * 0.19f - topSlide)
+                lineTo(w * 0.26f, h * 0.23f - topSlide)
+                lineTo(0f, h * 0.16f - topSlide)
+                close()
+            }
+            drawPath(topPlate, armorRed.copy(alpha = 0.92f))
+            drawPath(topPlate, StarkGold.copy(alpha = 0.85f), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+
+            val botSlide = (1f - lockP) * (h * 0.28f)
+            val botPlate = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, h + botSlide)
+                lineTo(w, h + botSlide)
+                lineTo(w, h * 0.84f + botSlide)
+                lineTo(w * 0.72f, h * 0.77f + botSlide)
+                lineTo(w * 0.58f, h * 0.82f + botSlide)
+                lineTo(w * 0.42f, h * 0.82f + botSlide)
+                lineTo(w * 0.28f, h * 0.77f + botSlide)
+                lineTo(0f, h * 0.84f + botSlide)
+                close()
+            }
+            drawPath(botPlate, armorDark.copy(alpha = 0.96f))
+            drawPath(botPlate, StarkGold.copy(alpha = 0.85f), style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+
+            // Placas laterais encaixando
+            val sideSlide = (1f - lockP) * (w * 0.22f)
+            val leftPlate = androidx.compose.ui.graphics.Path().apply {
+                moveTo(-sideSlide, h * 0.20f)
+                lineTo(w * 0.14f - sideSlide, h * 0.30f)
+                lineTo(w * 0.10f - sideSlide, h * 0.70f)
+                lineTo(-sideSlide, h * 0.80f)
+                close()
+            }
+            drawPath(leftPlate, armorRed.copy(alpha = 0.75f))
+            drawPath(leftPlate, StarkGold.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+
+            val rightPlate = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w + sideSlide, h * 0.20f)
+                lineTo(w * 0.86f + sideSlide, h * 0.30f)
+                lineTo(w * 0.90f + sideSlide, h * 0.70f)
+                lineTo(w + sideSlide, h * 0.80f)
+                close()
+            }
+            drawPath(rightPlate, armorRed.copy(alpha = 0.75f))
+            drawPath(rightPlate, StarkGold.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+
+            // Olhos do visor acendendo ao travar
+            if (lockP > 0.55f) {
+                val eyeA = ((lockP - 0.55f) / 0.45f).coerceIn(0f, 1f) * 0.9f
+                val eyeL = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.18f, h * 0.31f)
+                    lineTo(w * 0.41f, h * 0.335f)
+                    lineTo(w * 0.38f, h * 0.355f)
+                    lineTo(w * 0.20f, h * 0.335f)
+                    close()
+                }
+                val eyeR = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.82f, h * 0.31f)
+                    lineTo(w * 0.59f, h * 0.335f)
+                    lineTo(w * 0.62f, h * 0.355f)
+                    lineTo(w * 0.80f, h * 0.335f)
+                    close()
+                }
+                drawPath(eyeL, ArcCyan.copy(alpha = eyeA * 0.45f))
+                drawPath(eyeR, ArcCyan.copy(alpha = eyeA * 0.45f))
+                drawPath(eyeL, Color.White.copy(alpha = eyeA * 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.8f))
+                drawPath(eyeR, Color.White.copy(alpha = eyeA * 0.7f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.8f))
+            }
+
+            // Aneis de mira HUD girando ao redor do reator
+            if (hudP > 0f) {
+                val rOuter = (w.coerceAtMost(h) * 0.34f) * (0.6f + 0.4f * hudP)
+                val rInner = rOuter * 0.76f
+                drawCircle(ArcCyan.copy(alpha = 0.16f * hudP), radius = rOuter, center = androidx.compose.ui.geometry.Offset(cx, cy), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
+                androidx.compose.ui.graphics.drawscope.rotate(degrees = hudP * 220f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
+                    for (deg in listOf(0f, 90f, 180f, 270f)) {
+                        drawArc(
+                            color = ArcCyan.copy(alpha = 0.85f * hudP),
+                            startAngle = deg,
+                            sweepAngle = 52f,
+                            useCenter = false,
+                            topLeft = androidx.compose.ui.geometry.Offset(cx - rOuter, cy - rOuter),
+                            size = androidx.compose.ui.geometry.Size(rOuter * 2f, rOuter * 2f),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(3.2f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        )
+                    }
+                }
+                androidx.compose.ui.graphics.drawscope.rotate(degrees = -hudP * 180f, pivot = androidx.compose.ui.geometry.Offset(cx, cy)) {
+                    for (deg in listOf(30f, 150f, 270f)) {
+                        drawArc(
+                            color = StarkGold.copy(alpha = 0.8f * hudP),
+                            startAngle = deg,
+                            sweepAngle = 68f,
+                            useCenter = false,
+                            topLeft = androidx.compose.ui.geometry.Offset(cx - rInner, cy - rInner),
+                            size = androidx.compose.ui.geometry.Size(rInner * 2f, rInner * 2f),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(2.2f)
+                        )
+                    }
+                }
+            }
+
+            // Feixe scanner horizontal varrendo o visor
+            if (scanY in 0.01f..0.98f) {
+                val y = h * (0.22f + scanY * 0.56f)
+                drawLine(ArcCyan.copy(alpha = 0.65f), androidx.compose.ui.geometry.Offset(w * 0.12f, y), androidx.compose.ui.geometry.Offset(w * 0.88f, y), 2.5f)
+            }
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(horizontal = 28.dp)
+        ) {
+            ArcReactorCore(size = 96.dp, active = p > 0.25f, boost = p > 0.35f)
+            Text(
+                "J.A.V.I.S. // MARK 10.3",
+                color = ArcCyan.copy(alpha = (hudP * 1.4f).coerceIn(0f, 1f)),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 2.4.sp
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.Start) {
+                if (p >= 0.36f) Text("> CAPACETE SELADO... OK", color = StarkGold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (p >= 0.50f) Text("> REDE WI-FI / 4G + BUSCA WEB... ATIVA", color = ArcCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (p >= 0.64f) Text("> FIDELIDADE 00_40 [FAIXA]... CONFIRMADA", color = GreenOk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (p >= 0.78f) Text("> VISOR HUD ONLINE — PRONTO, GENERAL.", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Text("Toque na tela para entrar", color = TextDim, fontSize = 10.sp)
+        }
+    }
 }

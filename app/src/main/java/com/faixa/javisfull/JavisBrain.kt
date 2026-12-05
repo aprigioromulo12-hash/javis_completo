@@ -39,12 +39,6 @@ data class MemoryFact(
     val time: String = ""
 )
 
-enum class RadarMission(val label: String, val hint: String) {
-    SUPORTE("🛠️ Suporte TI", "Ex: notebook, celular, impressora, rede"),
-    VENDA("💰 Venda/Revenda", "Ex: iPhone 13, PS5, geladeira"),
-    LEILAO("🔨 Leilão Barato", "Ex: informática, celular, moto, lote"),
-    LIVRE("🔎 Busca Livre", "Ex: oportunidade que quiser procurar")
-}
 
 object JavisStorage {
     private const val PREFS = "javis_radar_prefs"
@@ -262,15 +256,12 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         val urlMatch = Regex("https?://\\S+").find(cleanUser)?.value
         val fetchedPage = if (!urlMatch.isNullOrBlank()) fetchUrlText(urlMatch) else ""
 
-        val wantsKnowledge = forceWeb || Regex(
-            "fonte|artigo|livro|wikipedia|cient[ií]f|refer[eê]ncia|pesquisa acad",
+        val wantsKnowledge = Regex(
+            "fonte|artigo|livro|wikipedia|cient[ií]f|refer[eê]ncia|pesquisa acad|estudo|pdf",
             RegexOption.IGNORE_CASE
         ).containsMatchIn(cleanUser)
 
-        val wantsRadar = forceWeb || urlMatch != null || Regex(
-            "leil[aã]o|pre[cç]o|quanto custa|quanto vale|revenda|olx|mercado livre|pesquis|busca|procur|oportunidade|edital|b[oô]nus|promo|desconto|hoje|not[ií]cia",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(cleanUser)
+        val wantsRadar = forceWeb || urlMatch != null || cleanUser.length > 3
 
         val knowledgeHits = mutableListOf<WebHit>()
         if (wantsKnowledge) {
@@ -282,20 +273,35 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
             }
         }
 
+        val ddgHits = mutableListOf<DdgHit>()
         val liveHits = mutableListOf<WebHit>()
+        var ddgPages = ""
         if (wantsRadar) {
+            val rawQ = cleanUser.replace(Regex("https?://\\S+"), "").take(100).trim()
+            if (rawQ.isNotBlank()) ddgHits.addAll(fetchDuckDuckGo(rawQ))
             val queries = inferChatQueries(cleanUser, city)
             for (q in queries) {
                 liveHits.addAll(fetchBingRss(q))
                 if (liveHits.size < 6) liveHits.addAll(fetchGoogleNewsRss(q))
                 if (liveHits.size >= 8) break
             }
+            val pageTargets = (ddgHits.map { it.url } + liveHits.map { it.url })
+                .filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }
+                .distinct().take(2)
+            ddgPages = pageTargets.mapNotNull { u ->
+                val txt = runCatching { fetchUrlText(u) }.getOrDefault("").trim()
+                if (txt.length > 80) "SITE ($u):\n${txt.take(1400)}" else null
+            }.joinToString("\n\n")
         }
 
-        val uniqueKnowledge = knowledgeHits.distinctBy { it.url }.take(6)
+        val uniqueKnowledge = knowledgeHits.distinctBy { it.url }.take(5)
+        val uniqueDdg = ddgHits.distinctBy { it.url }.take(6)
         val uniqueWeb = liveHits.distinctBy { it.url }.take(6)
-        val combinedLinks = (uniqueKnowledge + uniqueWeb).distinctBy { it.url }
-            .map { SourceLink(title = it.title, url = it.url) }
+        val combinedLinks = (
+            uniqueDdg.map { SourceLink(title = it.title, url = it.url) } +
+            uniqueWeb.map { SourceLink(title = it.title, url = it.url) } +
+            uniqueKnowledge.map { SourceLink(title = it.title, url = it.url) }
+        ).distinctBy { it.url }
 
         val memoryBlock = memories.take(35).joinToString("\n") { m -> "- ${m.text}" }
 
@@ -332,6 +338,16 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                     if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
                 }
             }
+            if (uniqueDdg.isNotEmpty()) {
+                append("\n\n[BUSCA DUCKDUCKGO]:\n")
+                uniqueDdg.forEachIndexed { idx, h ->
+                    append("${idx + 1}. ${h.title}\nLink: ${h.url}\n")
+                    if (h.snippet.isNotBlank()) append("Resumo: ${h.snippet}\n")
+                }
+            }
+            if (ddgPages.isNotBlank()) {
+                append("\n\n[CONTEÚDO REAL LIDO DOS SITES]:\n").append(ddgPages)
+            }
             if (uniqueWeb.isNotEmpty()) {
                 append("\n\n[RESULTADOS DA WEB]:\n")
                 uniqueWeb.forEachIndexed { idx, h ->
@@ -348,8 +364,10 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         if (!hasNet) return@withContext Result.failure(IllegalStateException("Sem conexão Wi-Fi/4G ativa agora."))
 
         val hasUrl = cleanUser.contains("http://", true) || cleanUser.contains("https://", true)
+        val hasLocalWeb = uniqueDdg.isNotEmpty() || uniqueWeb.isNotEmpty() || ddgPages.isNotBlank() || fetchedPage.isNotBlank()
         val toolConfigs = buildList {
             if (imageFramesBase64.isEmpty()) {
+                if (hasUrl) add(listOf("google_search", "url_context"))
                 add(listOf("google_search"))
             }
             add(emptyList())
@@ -360,16 +378,20 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         for (tools in toolConfigs) {
             for (model in models) {
                 if (model in dead) continue
-                val noWeb = tools.isEmpty() && imageFramesBase64.isEmpty() && uniqueWeb.isEmpty() && uniqueKnowledge.isEmpty() && fetchedPage.isBlank()
-                val effPrompt = if (noWeb) "[AVISO: BUSCA INDISPONÍVEL AGORA. NÃO INVENTE FATOS ATUAIS, DATAS OU LINKS.]\n\n$fullPrompt" else fullPrompt
+                val noWeb = tools.isEmpty() && imageFramesBase64.isEmpty() && !hasLocalWeb
+                val effPrompt = if (noWeb) "[TRAVA ANTI-MENTIRA: A BUSCA NA INTERNET FALHOU E NÃO HÁ FONTES REAIS. NÃO INVENTE FATOS ATUAIS, DATAS, PLACARES OU LINKS. DIGA CLARAMENTE QUE NÃO CONSEGUIU BUSCAR NA WEB.]\n\n$fullPrompt" else fullPrompt
                 val res = callOnce(cleanKey, model, systemInstruction(city), effPrompt, imageFramesBase64, tools)
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
+                    val googleReal = sr.modelUsed.contains("+ Google")
+                    if (tools.contains("google_search") && !googleReal && !hasLocalWeb && imageFramesBase64.isEmpty()) {
+                        lastError = "$model retornou sem busca real do Google"
+                        continue
+                    }
                     val merged = (sr.links + combinedLinks).distinctBy { it.url }.take(10)
                     val tag = when {
-                        tools.contains("google_search") && !sr.modelUsed.contains("Google", true) -> "${sr.modelUsed} + Google"
-                        noWeb -> "${sr.modelUsed} [SEM BUSCA]"
-                        else -> sr.modelUsed
+                        googleReal || hasLocalWeb -> if (hasLocalWeb && !sr.modelUsed.contains("Web")) "${sr.modelUsed} + Web" else sr.modelUsed
+                        else -> "${sr.modelUsed} [SEM BUSCA REAL]"
                     }
                     return@withContext Result.success(sr.copy(links = merged, modelUsed = tag))
                 }
@@ -633,6 +655,38 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
             .trim()
     }
 
+    private data class DdgHit(val title: String, val url: String, val snippet: String)
+
+    private fun cleanHtmlLite(s: String): String = s
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&amp;", "&").replace("&quot;", "\"")
+        .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+        .replace(Regex("\\s+"), " ").trim()
+
+    private fun fetchDuckDuckGo(query: String): List<DdgHit> = runCatching {
+        val u = URL("https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}")
+        val conn = (u.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"; connectTimeout = 8000; readTimeout = 10000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36")
+            setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        }
+        val html = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+        conn.disconnect()
+        if (html.isBlank()) return@runCatching emptyList()
+        val linkRx = Regex("""<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val snipRx = Regex("""class="result__snippet"[^>]*>(.*?)</(?:a|div)>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val links = linkRx.findAll(html).take(6).toList()
+        val snips = snipRx.findAll(html).take(6).toList()
+        links.mapIndexedNotNull { idx, m ->
+            var href = m.groupValues[1].replace("&amp;", "&")
+            if (href.contains("uddg=")) href = java.net.URLDecoder.decode(href.substringAfter("uddg=").substringBefore("&"), "UTF-8")
+            if (href.startsWith("//")) href = "https:$href"
+            val title = cleanHtmlLite(m.groupValues[2])
+            val snip = if (idx < snips.size) cleanHtmlLite(snips[idx].groupValues[1]) else ""
+            if (href.startsWith("http") && title.isNotBlank()) DdgHit(title, href, snip) else null
+        }
+    }.getOrDefault(emptyList())
+
     private fun callOnce(
         apiKey: String,
         model: String,
@@ -675,7 +729,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 )
             )
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.25)
+                put("temperature", 0.15)
             })
             if (tools.isNotEmpty()) {
                 val arr = JSONArray()
@@ -714,7 +768,9 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
 
         val links = mutableListOf<SourceLink>()
         val seenUrls = mutableSetOf<String>()
-        val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+        val gm = cand.optJSONObject("groundingMetadata")
+        val wqCount = gm?.optJSONArray("webSearchQueries")?.length() ?: 0
+        val chunks = gm?.optJSONArray("groundingChunks")
         if (chunks != null) {
             for (i in 0 until chunks.length()) {
                 val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
@@ -725,7 +781,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 }
             }
         }
+        val tagModel = if (tools.contains("google_search") && (links.isNotEmpty() || wqCount > 0)) "$model + Google" else model
 
-        SearchResult(text = cleanText, links = links, modelUsed = model)
+        SearchResult(text = cleanText, links = links, modelUsed = tagModel)
     }
 }
