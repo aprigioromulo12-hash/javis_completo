@@ -4,6 +4,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
       - uses: gradle/actions/setup-gradle@v6
@@ -22,6 +25,17 @@ jobs:
           gradle-version: '8.14'
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Publish Latest Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
+          cp "$APK" javis_latest.apk
+          if gh release view latest >/dev/null 2>&1; then
+            gh release upload latest javis_latest.apk --clobber
+          else
+            gh release create latest javis_latest.apk --title "Latest APK" --notes "Auto build"
+          fi
       - name: Upload APK
         uses: actions/upload-artifact@v7
         with:

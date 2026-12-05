@@ -380,6 +380,7 @@ fun JavisAppRoot(
     var voicePitch by remember { mutableStateOf(JavisStorage.getVoicePitch(context)) }
     var showVoiceDialog by remember { mutableStateOf(false) }
     var showMemoryDialog by remember { mutableStateOf(false) }
+    var showUpdaterDialog by remember { mutableStateOf(false) }
     var newMemoryText by remember { mutableStateOf("") }
 
     var attachedFileName by remember { mutableStateOf("") }
@@ -606,7 +607,7 @@ fun JavisAppRoot(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // HEADER CIBERNÉTICO MARK 10.4
+            // HEADER CIBERNÉTICO MARK 10.5
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -636,7 +637,7 @@ fun JavisAppRoot(
                                     .border(1.dp, StarkGold.copy(alpha = 0.7f), CyberChipShape)
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
-                                Text("MARK 10.4", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                                Text("MARK 10.5", color = StarkGold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
                             }
                         }
                         Text(
@@ -663,6 +664,7 @@ fun JavisAppRoot(
                     if (isSpeaking) {
                         HudChip("⏹️", ArmorRed, ArmorRed) { onStopSpeak() }
                     }
+                    HudChip("🔄", ArcCyan, ArcCyan) { showUpdaterDialog = true }
                     HudChip("⚙️", if (autoVoice) ArcCyan else BorderHud, if (autoVoice) ArcCyan else TextDim) {
                         onRefreshVoices()
                         showVoiceDialog = true
@@ -778,7 +780,7 @@ fun JavisAppRoot(
                                 ) {
                                     ArcReactorCore(size = 54.dp, active = apiKey.isNotBlank(), boost = false)
                                     Text(
-                                        "TERMINAL LIVRE // MARK 10.4",
+                                        "TERMINAL LIVRE // MARK 10.5",
                                         color = ArcCyan,
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 14.sp,
@@ -1116,6 +1118,9 @@ fun JavisAppRoot(
     }
 
     // ================= MODAL: MEMÓRIA FIXA =================
+    if (showUpdaterDialog) {
+        SelfUpdateDialog("aprigioromulo12-hash/javis_completo", "javis_latest.apk", "app/src/main/java/com/faixa/javisfull/JavisBrain.kt", apiKey) { showUpdaterDialog = false }
+    }
     if (showMemoryDialog) {
         AlertDialog(
             onDismissRequest = { showMemoryDialog = false },
