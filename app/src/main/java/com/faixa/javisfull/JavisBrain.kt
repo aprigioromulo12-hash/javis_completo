@@ -268,7 +268,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         val ddgHits = mutableListOf<DdgHit>()
         val liveHits = mutableListOf<WebHit>()
         var ddgPages = ""
-        if (wantsRadar) {
+        val allowSearchNow = shouldSearchWeb(cleanUser)
+        if (wantsRadar && allowSearchNow) {
             val rawQ = extractSearchKeywords(cleanUser)
             if (rawQ.length >= 2) {
                 ddgHits.addAll(fetchBingWeb(rawQ))
@@ -283,6 +284,10 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 if (liveHits.size < 6) liveHits.addAll(fetchGoogleNewsRss(q))
                 if (liveHits.size >= 8) break
             }
+            val fDdg = ddgHits.filter { isRelevantWebResult(cleanUser, rawQ, it.title, it.snippet) }
+            ddgHits.clear(); ddgHits.addAll(fDdg)
+            val fLive = liveHits.filter { isRelevantWebResult(cleanUser, rawQ, it.title, it.snippet) }
+            liveHits.clear(); liveHits.addAll(fLive)
             val pageTargets = (ddgHits.map { it.url } + liveHits.map { it.url })
                 .filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }
                 .distinct().take(2)
@@ -378,11 +383,11 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 if (model in dead) continue
                 val noWeb = tools.isEmpty() && imageFramesBase64.isEmpty() && !hasLocalWeb
                 val effPrompt = if (noWeb) "[TRAVA ANTI-MENTIRA: A BUSCA NA INTERNET FALHOU E NÃO HÁ FONTES REAIS. NÃO INVENTE FATOS ATUAIS, DATAS, PLACARES OU LINKS. DIGA CLARAMENTE QUE NÃO CONSEGUIU BUSCAR NA WEB.]\n\n$fullPrompt" else fullPrompt
-                val res = callOnce(cleanKey, model, systemInstruction(city), effPrompt, imageFramesBase64, tools)
+                val res = callOnce(cleanKey, model, systemInstruction(city) + "\n\n" + STRICT_WEB_RULES, effPrompt, imageFramesBase64, tools)
                 if (res.isSuccess) {
                     val sr = res.getOrThrow()
                     val googleReal = sr.modelUsed.contains("+ Google")
-                    if (tools.contains("google_search") && !googleReal && !hasLocalWeb && imageFramesBase64.isEmpty()) {
+                    if (allowSearchNow && tools.contains("google_search") && !googleReal && !hasLocalWeb && imageFramesBase64.isEmpty()) {
                         lastError = "$model retornou sem busca real do Google"
                         continue
                     }
@@ -662,6 +667,37 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         .replace("&amp;", "&").replace("&quot;", "\"")
         .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
         .replace(Regex("\\s+"), " ").trim()
+
+    private val STRICT_WEB_RULES = """
+        1. GATILHO DE BUSCA: Nunca busque na web para saudacoes, conversa comum, programacao/codigo, duvidas conceituais ou ajustes de sistema. So use web para pedidos explicitos ou eventos recentes/tempo real.
+        2. FILTRO DE RESULTADOS: Ignore completamente manchetes, RSS ou links que nao tenham relacao direta com a pergunta exata do usuario. Nunca cole links avulsos em resposta de codigo ou conversa pessoal.
+        3. ANTI-ALUCINACAO: Se a busca nao trouxer resposta exata e confiavel, diga claramente: "Nao encontrei informacoes confiaveis sobre isso na web agora." Jamais invente fatos, placares ou links.
+    """.trimIndent()
+
+    private fun shouldSearchWeb(raw: String): Boolean {
+        val q = raw.trim().lowercase(Locale.ROOT)
+        if (q.length < 4) return false
+        if (Regex("https?://\\S+").containsMatchIn(q)) return true
+        val blocked = Regex("^(oi|ola|bom dia|boa tarde|boa noite|e ai|eae|blz|beleza|tudo bem|td bem|valeu|obrigado|obg|tmj|ok|show|fechou|legal|mano|faixa|jarvis|javis|alababa|luna|noct)[\\s!?.]*$")
+        if (blocked.matches(q)) return false
+        val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config|memoria|lembra|guarda)\\b")
+        val explicit = Regex("\\b(pesquis\\w*|busqu\\w*|buscar|procur\\w*|internet|web|google|bing|notici\\w*|manchete\\w*|hoje|agora|ontem|amanha|placar|resultado\\w*|jogo\\w*|campeonato|tabela|clima|tempo|previsao|temperatura|cotacao|dolar|euro|bitcoin|preco|valor|lancamento|quem ganhou|quem venceu|quanto ta|quanto custa|ao vivo|atualizad\\w*|feriado|eleicao|2025|2026)\\b")
+        if (explicit.containsMatchIn(q)) return true
+        if (codeOrSys.containsMatchIn(q)) return false
+        return false
+    }
+
+    private fun isRelevantWebResult(userPrompt: String, cleanQ: String, title: String, snippet: String): Boolean {
+        val norm: (String) -> String = { s ->
+            java.text.Normalizer.normalize(s.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        }
+        val qTokens = norm(cleanQ.ifBlank { userPrompt }).split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.distinct()
+        if (qTokens.isEmpty()) return true
+        val doc = norm("$title $snippet")
+        val matches = qTokens.count { Regex("\\b${Regex.escape(it)}").containsMatchIn(doc) }
+        return matches >= (if (qTokens.size >= 4) 2 else 1)
+    }
 
     private fun extractSearchKeywords(raw: String): String {
         val stop = setOf(
