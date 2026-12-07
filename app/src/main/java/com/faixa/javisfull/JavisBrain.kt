@@ -209,7 +209,7 @@ object JavisBrain {
         return runCatching {
             val u = URL("https://generativelanguage.googleapis.com/v1beta/models?key=${URLEncoder.encode(apiKey, "UTF-8")}")
             val conn = (u.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000; readTimeout = 6000
+                connectTimeout = 3000; readTimeout = 3500
             }
             val body = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
             conn.disconnect()
@@ -316,14 +316,14 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
             val queries = inferChatQueries(cleanUser, city)
             for (q in queries) {
                 liveHits.addAll(fetchBingRss(q))
-                if (liveHits.size < 6) liveHits.addAll(fetchGoogleNewsRss(q))
-                if (liveHits.size >= 8) break
+                if (ddgHits.size + liveHits.size < 4) liveHits.addAll(fetchGoogleNewsRss(q))
+                if (ddgHits.size + liveHits.size >= 5) break
             }
             val fDdg = ddgHits.filter { isRelevantWebResult(cleanUser, rawQ, it.title, it.snippet) }
             ddgHits.clear(); ddgHits.addAll(fDdg)
             val fLive = liveHits.filter { isRelevantWebResult(cleanUser, rawQ, it.title, it.snippet) }
             liveHits.clear(); liveHits.addAll(fLive)
-            val pageTargets = (ddgHits.map { it.url } + liveHits.map { it.url })
+            val pageTargets = if (!cleanUser.contains("http")) emptyList() else (ddgHits.map { it.url } + liveHits.map { it.url })
                 .filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }
                 .distinct().take(2)
             ddgPages = pageTargets.mapNotNull { u ->
@@ -347,10 +347,10 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         val topicHistory = if (divIdx >= 0) history.drop(divIdx + 1) else history
         val historyBlock = topicHistory
             .filter { it.role == "user" || it.role == "jarvis" }
-            .takeLast(10)
+            .takeLast(4)
             .joinToString("\n") { m ->
                 val who = if (m.role == "user") "Faixa" else "J.A.V.I.S."
-                "$who: ${m.text.take(600)}"
+                "$who: ${m.text.take(260)}"
             }
 
         val fullPrompt = buildString {
@@ -627,8 +627,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 7000
-                readTimeout = 9000
+                connectTimeout = 3000
+                readTimeout = 4000
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
             }
             if (conn.responseCode !in 200..299) return emptyList()
@@ -659,8 +659,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 10000
+                connectTimeout = 3500
+                readTimeout = 4500
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
             }
@@ -708,6 +708,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         1. GATILHO DE BUSCA: Nunca busque na web para saudacoes, conversa comum, programacao/codigo, duvidas conceituais ou ajustes de sistema. So use web para pedidos explicitos ou eventos recentes/tempo real.
         2. FILTRO DE RESULTADOS: Ignore completamente manchetes, RSS ou links que nao tenham relacao direta com a pergunta exata do usuario. Nunca cole links avulsos em resposta de codigo ou conversa pessoal.
         3. ANTI-ALUCINACAO: Se a busca nao trouxer resposta exata e confiavel, diga claramente: "Nao encontrei informacoes confiaveis sobre isso na web agora." Jamais invente fatos, placares ou links.
+        4. OBJETIVIDADE: Responda curto e direto (3 a 6 linhas no maximo). So escreva texto longo se o usuario pedir codigo ou explicacao detalhada.
     """.trimIndent()
 
     private fun shouldSearchWeb(raw: String): Boolean {
@@ -768,7 +769,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
     private fun fetchBingWeb(query: String): List<DdgHit> = runCatching {
         val u = URL("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR")
         val conn = (u.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"; connectTimeout = 7000; readTimeout = 9000
+            requestMethod = "GET"; connectTimeout = 3000; readTimeout = 4000
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         }
@@ -835,6 +836,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
             )
             put("generationConfig", JSONObject().apply {
                 put("temperature", 0.15)
+                    put("maxOutputTokens", if (Regex("\\b(codigo|explica|detalh|completo|lista|passo)\\b", RegexOption.IGNORE_CASE).containsMatchIn(prompt)) 1200 else 480)
             })
             if (tools.isNotEmpty()) {
                 val arr = JSONArray()
