@@ -198,9 +198,9 @@ private data class WebHit(
 )
 
 object JavisBrain {
-    private val FAST_MODELS = listOf("gemini-2.5-flash", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite")
+    private val FAST_MODELS = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash")
 
-    private val STRONG_MODELS = listOf("gemini-2.5-flash", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-pro")
+    private val STRONG_MODELS = listOf("gemini-2.5-flash", "gemini-4-hydrogen", "gemini-2.5-pro", "gemini-3.8-flash")
 
     @Volatile private var cachedLiveModels: List<String> = emptyList()
 
@@ -221,7 +221,7 @@ object JavisBrain {
                 val name = obj.optString("name").removePrefix("models/")
                 val methods = obj.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
                 if (!methods.contains("generateContent") || !name.startsWith("gemini-")) continue
-                if (name.contains("1.0") || name.contains("1.5") || name.contains("2.0") || name.contains("embedding") || name.contains("tts") || name.contains("image") || name.contains("audio")) continue
+                if (name.contains("1.0") || name.contains("1.5") || name.contains("2.0") || name.contains("embedding") || name.contains("tts") || name.contains("image") || name.contains("audio") || name.contains("computer-use") || name.contains("robotics") || name.contains("deep-research") || name.contains("customtools") || name.contains("live")) continue
                 out.add(name)
             }
             val ranked = out.sortedByDescending {
