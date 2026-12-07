@@ -198,9 +198,44 @@ private data class WebHit(
 )
 
 object JavisBrain {
-    private val FAST_MODELS = listOf("gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash")
+    private val FAST_MODELS = listOf("gemini-3.8-flash")
 
-    private val STRONG_MODELS = listOf("gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash")
+    private val STRONG_MODELS = listOf("gemini-3.8-flash")
+
+    @Volatile private var cachedLiveModels: List<String> = emptyList()
+
+    private fun discoverActiveModels(apiKey: String): List<String> {
+        if (cachedLiveModels.isNotEmpty()) return cachedLiveModels
+        return runCatching {
+            val u = URL("https://generativelanguage.googleapis.com/v1beta/models?key=${URLEncoder.encode(apiKey, "UTF-8")}")
+            val conn = (u.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000; readTimeout = 6000
+            }
+            val body = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+            conn.disconnect()
+            if (body.isBlank()) return@runCatching emptyList()
+            val arr = JSONObject(body).optJSONArray("models") ?: return@runCatching emptyList()
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").removePrefix("models/")
+                val methods = obj.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                if (!methods.contains("generateContent") || !name.startsWith("gemini-")) continue
+                if (name.contains("1.0") || name.contains("1.5") || name.contains("2.0") || name.contains("embedding") || name.contains("tts") || name.contains("image") || name.contains("audio")) continue
+                out.add(name)
+            }
+            val ranked = out.sortedByDescending {
+                when {
+                    it == "gemini-3.8-flash" -> 100
+                    it.contains("flash") -> 50
+                    it.contains("pro") -> 30
+                    else -> 10
+                }
+            }.distinct()
+            if (ranked.isNotEmpty()) cachedLiveModels = ranked
+            ranked
+        }.getOrDefault(emptyList())
+    }
 
     fun extractMemoryCandidate(userText: String): String? {
         val clean = userText.trim()
@@ -375,7 +410,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
             }
             add(emptyList())
         }
-        val models = if (strongBrain) STRONG_MODELS else FAST_MODELS
+        val baseModels = if (strongBrain) STRONG_MODELS else FAST_MODELS
+        val models = (baseModels + discoverActiveModels(cleanKey)).distinct()
         var lastError = "Falha desconhecida."
         val dead = mutableSetOf<String>()
         for (tools in toolConfigs) {
