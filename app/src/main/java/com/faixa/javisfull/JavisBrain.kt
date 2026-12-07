@@ -198,9 +198,9 @@ private data class WebHit(
 )
 
 object JavisBrain {
-    private val FAST_MODELS = listOf("gemini-3.8-flash")
+    private val FAST_MODELS = listOf("gemini-2.5-flash", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite")
 
-    private val STRONG_MODELS = listOf("gemini-3.8-flash")
+    private val STRONG_MODELS = listOf("gemini-2.5-flash", "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-pro")
 
     @Volatile private var cachedLiveModels: List<String> = emptyList()
 
@@ -209,7 +209,7 @@ object JavisBrain {
         return runCatching {
             val u = URL("https://generativelanguage.googleapis.com/v1beta/models?key=${URLEncoder.encode(apiKey, "UTF-8")}")
             val conn = (u.openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3000; readTimeout = 3500
+                connectTimeout = 6000; readTimeout = 7000
             }
             val body = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
             conn.disconnect()
@@ -397,17 +397,22 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         }
 
         val hasNet = runCatching {
-            java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress("generativelanguage.googleapis.com", 443), 2500) }
+            java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress("generativelanguage.googleapis.com", 443), 5000) }
             true
-        }.getOrDefault(false)
+        }.getOrElse {
+            runCatching {
+                java.net.Socket().use { s -> s.connect(java.net.InetSocketAddress("1.1.1.1", 443), 4000) }
+                true
+            }.getOrDefault(false)
+        }
         if (!hasNet) return@withContext Result.failure(IllegalStateException("Sem conexão Wi-Fi/4G ativa agora."))
 
         val hasUrl = cleanUser.contains("http://", true) || cleanUser.contains("https://", true)
         val hasLocalWeb = uniqueDdg.isNotEmpty() || uniqueWeb.isNotEmpty() || ddgPages.isNotBlank() || fetchedPage.isNotBlank()
         val toolConfigs = buildList {
-            if (imageFramesBase64.isEmpty()) {
+            if (imageFramesBase64.isEmpty() && allowSearchNow) {
                 if (hasUrl) add(listOf("google_search", "url_context"))
-                add(listOf("google_search"))
+                if (!hasLocalWeb) add(listOf("google_search"))
             }
             add(emptyList())
         }
@@ -438,7 +443,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 val msg = res.exceptionOrNull()?.message ?: ""
                 lastError = "$model: $msg"
                 if (msg.contains("API key", true) || msg.contains("403")) return@withContext Result.failure(IllegalStateException(lastError))
-                if (msg.contains("404") || msg.contains("no longer available", true)) dead.add(model)
+                if (msg.contains("404") || msg.contains("503") || msg.contains("429") || msg.contains("high demand", true) || msg.contains("no longer available", true)) dead.add(model)
             }
         }
         Result.failure(IllegalStateException(lastError))
@@ -628,8 +633,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3000
-                readTimeout = 4000
+                connectTimeout = 5500
+                readTimeout = 7500
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
             }
             if (conn.responseCode !in 200..299) return emptyList()
@@ -660,8 +665,8 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 4500
+                connectTimeout = 5500
+                readTimeout = 7500
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36")
             }
@@ -770,7 +775,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
     private fun fetchBingWeb(query: String): List<DdgHit> = runCatching {
         val u = URL("https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR")
         val conn = (u.openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"; connectTimeout = 3000; readTimeout = 4000
+            requestMethod = "GET"; connectTimeout = 5500; readTimeout = 7500
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         }
@@ -809,7 +814,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
-            readTimeout = 45000
+            readTimeout = 20000
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             doOutput = true
         }
