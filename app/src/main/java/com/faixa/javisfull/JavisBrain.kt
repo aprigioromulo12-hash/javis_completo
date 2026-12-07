@@ -423,7 +423,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
         for (tools in toolConfigs) {
             for (model in models) {
                 if (model in dead) continue
-                val noWeb = tools.isEmpty() && imageFramesBase64.isEmpty() && !hasLocalWeb
+                val noWeb = allowSearchNow && tools.isEmpty() && imageFramesBase64.isEmpty() && !hasLocalWeb
                 val effPrompt = if (noWeb) "[TRAVA ANTI-MENTIRA: A BUSCA NA INTERNET FALHOU E NÃO HÁ FONTES REAIS. NÃO INVENTE FATOS ATUAIS, DATAS, PLACARES OU LINKS. DIGA CLARAMENTE QUE NÃO CONSEGUIU BUSCAR NA WEB.]\n\n$fullPrompt" else fullPrompt
                 val res = callOnce(cleanKey, model, systemInstruction(city) + "\n\n" + STRICT_WEB_RULES, effPrompt, imageFramesBase64, tools)
                 if (res.isSuccess) {
@@ -436,7 +436,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                     val merged = (sr.links + combinedLinks).distinctBy { it.url }.take(10)
                     val tag = when {
                         googleReal || hasLocalWeb -> if (hasLocalWeb && !sr.modelUsed.contains("Web")) "${sr.modelUsed} + Web" else sr.modelUsed
-                        else -> "${sr.modelUsed} [SEM BUSCA REAL]"
+                        else -> if (allowSearchNow) "${sr.modelUsed} [SEM BUSCA REAL]" else sr.modelUsed
                     }
                     return@withContext Result.success(sr.copy(links = merged, modelUsed = tag))
                 }
