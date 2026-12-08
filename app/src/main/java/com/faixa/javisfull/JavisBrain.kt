@@ -34,15 +34,7 @@ data class JavisChatMsg(
     val modelTag: String = ""
 )
 
-// Trigger build
-    val id: String = UUID.randomUUID().toString(),
-    val role: String,
-    val text: String,
-    val time: String,
-    val links: List<SourceLink> = emptyList(),
-    val mediaLabel: String = "",
-    val modelTag: String = ""
-)
+
 
 data class MemoryFact(
     val id: String = UUID.randomUUID().toString(),
