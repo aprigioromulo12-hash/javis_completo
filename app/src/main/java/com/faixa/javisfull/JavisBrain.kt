@@ -202,7 +202,7 @@ private data class WebHit(
 )
 
 object JavisBrain {
-    private val FAST_MODELS = listOf("gemini-11.7", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash")
+    private val FAST_MODELS = listOf("gemini-11.7", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-hydrogen", "gemini-3.8-flash", "nano-banana")
 
     private val STRONG_MODELS = listOf("gemini-11.7", "gemini-2.5-flash", "gemini-4-hydrogen", "gemini-2.5-pro", "gemini-3.8-flash")
 
