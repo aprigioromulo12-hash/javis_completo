@@ -1,4 +1,6 @@
 package com.faixa.javisfull
+
+import com.faixa.javisfull.SelfUpdater
 import java.util.Locale
 import android.util.Base64
 
