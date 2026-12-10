@@ -881,7 +881,7 @@ Você é o J.A.V.I.S., inteligência artificial direta e conectada à web.
                 if (t.isNotBlank()) sb.append(t)
             }
         }
-        val cleanText = sb.toString().replace("**", "").trim()
+        val cleanText = sb.toString().trim()
         if (cleanText.isBlank()) error("Resposta vazia.")
 
         val links = mutableListOf<SourceLink>()
