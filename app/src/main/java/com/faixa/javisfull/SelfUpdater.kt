@@ -181,6 +181,7 @@ object SelfUpdater {
         }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
         val outFile = File(dir, apkAsset)
+        if (outFile.exists()) outFile.delete()
         conn.inputStream.use { input ->
             FileOutputStream(outFile).use { output -> input.copyTo(output) }
         }
