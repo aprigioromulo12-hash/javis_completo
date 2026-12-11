@@ -3,6 +3,7 @@ package com.faixa.javisfull
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.Base64
 import androidx.compose.foundation.layout.*
@@ -312,6 +313,25 @@ fun SelfUpdateDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val pkgInfo = remember(context) {
+        context.packageManager.getPackageInfo(context.packageName, 0)
+    }
+    val realVersionName = pkgInfo.versionName ?: "?"
+    val realVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        pkgInfo.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        pkgInfo.versionCode.toLong()
+    }
+    var selectedPath by remember { mutableStateOf(srcPath) }
+    val targetFiles = remember(srcPath) {
+        listOf(
+            srcPath to "Brain",
+            "app/src/main/java/com/faixa/javisfull/MainActivity.kt" to "Main",
+            "app/src/main/java/com/faixa/javisfull/SelfUpdater.kt" to "Updater",
+            "app/build.gradle.kts" to "Gradle"
+        )
+    }
     var ghToken by remember { mutableStateOf(SelfUpdater.getGhToken(context)) }
     var editReq by remember { mutableStateOf("") }
     var statusMsg by remember { mutableStateOf("Pronto. Baixe a ultima build do GitHub ou leia seu codigo.") }
@@ -329,6 +349,30 @@ fun SelfUpdateDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text(
+                    "Versao instalada real: v$realVersionName (code $realVersionCode)",
+                    color = Color(0xFFD8E4F0),
+                    fontSize = 11.sp
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    targetFiles.forEach { (path, label) ->
+                        OutlinedButton(
+                            onClick = { selectedPath = path },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 10.sp,
+                                color = if (selectedPath == path) Color(0xFFFFA826) else Color(0xFFD8E4F0)
+                            )
+                        }
+                    }
+                }
+                Text("Alvo: $selectedPath", color = Color(0xFF8AA4C0), fontSize = 10.sp)
                 Text(statusMsg, color = Color(0xFF45C4FF), fontSize = 12.sp)
                 if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
 
@@ -351,8 +395,8 @@ fun SelfUpdateDialog(
                     onClick = {
                         scope.launch {
                             busy = true
-                            statusMsg = "Lendo $srcPath no GitHub..."
-                            val r = SelfUpdater.fetchSourceCode(repoSlug, srcPath, ghToken)
+                            statusMsg = "Lendo $selectedPath no GitHub..."
+                            val r = SelfUpdater.fetchSourceCode(repoSlug, selectedPath, ghToken)
                             if (r.isSuccess) {
                                 val code = r.getOrThrow()
                                 statusMsg = "Codigo lido: ${code.lines().size} linhas."
@@ -366,7 +410,7 @@ fun SelfUpdateDialog(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Ler Proprio Codigo (GitHub)")
+                    Text("Ler Codigo Selecionado (GitHub)")
                 }
 
                 OutlinedTextField(
@@ -393,8 +437,8 @@ fun SelfUpdateDialog(
                     onClick = {
                         scope.launch {
                             busy = true
-                            statusMsg = "IA editando e enviando pro GitHub..."
-                            statusMsg = SelfUpdater.aiEditAndPush(repoSlug, srcPath, ghToken, geminiKey, editReq)
+                            statusMsg = "IA editando $selectedPath..."
+                            statusMsg = SelfUpdater.aiEditAndPush(repoSlug, selectedPath, ghToken, geminiKey, editReq)
                             busy = false
                         }
                     },
