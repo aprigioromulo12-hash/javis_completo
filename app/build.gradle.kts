@@ -12,8 +12,8 @@ android {
         applicationId = "com.faixa.javisfull"
         minSdk = 24
         targetSdk = 34
-        versionCode = 117
-        versionName = "11.7"
+        versionCode = 118
+        versionName = "11.8"
     }
 
     signingConfigs {
